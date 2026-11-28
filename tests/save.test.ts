@@ -73,9 +73,21 @@ describe('migrations', () => {
     expect(out).toMatchObject({ version: 3, a: 1, b: 2 });
   });
 
+  it('v1 saves migrate: 1A sample buildings become zoned, finished buildings', async () => {
+    const bytes = new Uint8Array(Buffer.from(readFileSync(new URL('./fixtures/v1-small-city.simbuilder.b64', import.meta.url), 'utf8'), 'base64'));
+    const save = await decodeSaveFile(bytes);
+    expect(save.version).toBe(SAVE_VERSION);
+    const e = new Engine(deserializeState(save));
+    const b = Array.from(e.state.buildings.values())[0];
+    expect(b.stage).toBe(3);
+    expect(b.capacity).toBeGreaterThan(0);
+    expect(e.state.zones[b.y * e.state.n + b.x]).not.toBe(0);
+    expect(e.state.power.length).toBe(e.state.n * e.state.n);
+  });
+
   it('every committed fixture save still loads', async () => {
     // Fixtures are stored base64-encoded (text) copies of real .simbuilder files.
-    const fixtures = ['v1-small-city.simbuilder.b64'];
+    const fixtures = ['v1-small-city.simbuilder.b64', 'v2-small-city.simbuilder.b64'];
     for (const f of fixtures) {
       const bytes = new Uint8Array(Buffer.from(readFileSync(new URL(`./fixtures/${f}`, import.meta.url), 'utf8'), 'base64'));
       const save = await decodeSaveFile(bytes);

@@ -18,7 +18,7 @@ export class SpriteStore {
   }
 
   private atlasFor(key: string, res: number): DynamicAtlas {
-    if (key.startsWith('t|') || key.startsWith('r|')) {
+    if (key.startsWith('t|') || key.startsWith('r|') || key.startsWith('z|')) {
       let a = this.groundAtlases.get(res);
       if (!a) { a = new DynamicAtlas(1024, false); this.groundAtlases.set(res, a); }
       return a;

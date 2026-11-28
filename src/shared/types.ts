@@ -1,4 +1,4 @@
-import type { Difficulty } from '../config/balance';
+import type { Difficulty, PlantKind } from '../config/balance';
 
 export type Rotation = 0 | 1 | 2 | 3;
 export type Phase = 'terraform' | 'running' | 'won' | 'lost';
@@ -62,7 +62,104 @@ export interface Building {
   /** Height level of the foundation top. */
   baseHeight: number;
   builtDay: number;
+  /** Construction stage: 0..stages-1 while building, === stages when complete. */
+  stage: number;
+  /** Day the current stage started. */
+  stageDay: number;
+  /** Residents (res) or jobs (com/ind) at full occupancy. */
+  capacity: number;
+  /** Fraction of capacity in use, 0..1. */
+  occupancy: number;
+  abandoned: boolean;
+  /** Consecutive months (nearly) empty. */
+  emptyMonths: number;
+  powered: boolean;
+  /** Set for power plants. */
+  plant?: PlantKind;
 }
+
+export interface Loan {
+  id: number;
+  emergency?: boolean;
+  principal: number;
+  remaining: number;
+  rate: number;
+  payment: number;
+  monthsLeft: number;
+}
+
+export interface Budget {
+  tax: { res: number; com: number; ind: number };
+  /** Department funding in percent (0..120). */
+  funding: { roads: number; power: number };
+}
+
+/** One month of money in and out, by category. */
+export interface MonthReport {
+  resTax: number;
+  comTax: number;
+  indTax: number;
+  roads: number;
+  power: number;
+  loans: number;
+  construction: number;
+}
+
+export interface Demand {
+  res: number;
+  com: number;
+  ind: number;
+}
+
+export interface CityStats {
+  population: number;
+  comJobs: number;
+  indJobs: number;
+  workforce: number;
+  unemployment: number;
+  powerSupply: number;
+  powerDemand: number;
+  unpowered: number;
+  avgLandValue: number;
+  avgPollution: number;
+}
+
+export interface GoalState {
+  /** Bitmask of milestones already announced. */
+  milestones: number;
+  /** Consecutive months with approval at/above an approval goal's target. */
+  approvalMonths: number;
+  bankruptMonths: number;
+  lowApprovalMonths: number;
+  /** The player chose "Keep playing" after winning: the goal is off, economy continues. */
+  keepPlaying: boolean;
+  /** Whether defeat conditions still apply after "Keep playing". */
+  canLoseAfterWin: boolean;
+  wonDay: number | null;
+  lostReason: LoseReason | null;
+  /** Consecutive months the goal target has been met while the city was healthy. */
+  healthyStreak: number;
+  /** Pending milestone reward choice (index into milestones), if any. */
+  pendingReward: number | null;
+  /** Months left on a growth boost reward. */
+  boostMonths: number;
+  /** Day of the last emergency loan (null = never). */
+  emergencyLoanDay: number | null;
+}
+
+/** Health checklist for the goal, computed monthly. */
+export interface GoalHealth {
+  income: boolean;
+  power: boolean;
+  approval: boolean;
+  target: boolean;
+  /** Progress toward the target, 0..1 (before the healthy streak). */
+  progress: number;
+  streak: number;
+  needed: number;
+}
+
+export type LoseReason = 'bankrupt' | 'ousted' | 'deadline';
 
 /** Per-city settings that travel with the save file. */
 export interface CitySettings {
@@ -75,11 +172,29 @@ export interface MonthlyRecord {
   income: number;
   expenses: number;
   population: number;
+  approval?: number;
 }
 
 /** Transport layer values (one per tile). Later phases add more kinds. */
 export const TRANSPORT_NONE = 0;
 export const TRANSPORT_ROAD = 1;
+
+/** Zone layer values: kind * 4 + density (0 = unzoned). */
+export const ZONE_KIND_CODE: Record<ZoneKind, number> = { res: 1, com: 2, ind: 3 };
+export const ZONE_KINDS: ZoneKind[] = ['res', 'com', 'ind'];
+
+export function zoneCode(kind: ZoneKind, density: 1 | 2 | 3): number {
+  return ZONE_KIND_CODE[kind] * 4 + density;
+}
+
+export function zoneKindOf(code: number): ZoneKind | null {
+  const k = code >> 2;
+  return k === 1 ? 'res' : k === 2 ? 'com' : k === 3 ? 'ind' : null;
+}
+
+export function zoneDensityOf(code: number): 1 | 2 | 3 {
+  return Math.max(1, Math.min(3, code & 3)) as 1 | 2 | 3;
+}
 
 export interface GameMessage {
   kind: 'info' | 'warning' | 'success' | 'news';

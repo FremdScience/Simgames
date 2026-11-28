@@ -13,6 +13,7 @@ import { BALANCE } from '../config/balance';
 import { HALF_H, HALF_W, STEP_H, isoX, isoY, tileToView, viewToCorner } from '../shared/geom';
 import { hash2 } from '../shared/rng';
 import { cornerIndex, isWaterTile, tileCorners } from '../shared/terrain';
+import { DIR_DX, DIR_DY, dirFromView } from '../shared/geom';
 import type { Building, Rotation } from '../shared/types';
 import type { AtlasEntry } from './atlas';
 import type { CityView } from './cityView';
@@ -26,6 +27,8 @@ import {
 } from './tileStyle';
 
 const C = 16; // chunk size in tiles
+const STAGES = BALANCE.zones.constructionStages;
+const ABANDONED_TINT = 0x9a8c7c;
 const GROUND_RES_LEVELS = [0.25, 0.5, 1, 2];
 const OBJ_MARGIN_TOP = 1400;
 
@@ -34,6 +37,9 @@ type GroundKind = 'terrain' | 'water' | 'decal';
 export class WorldRenderer {
   readonly root = new Container();
   readonly overlay = new Container();
+  private iconLayer = new Container();
+  private bolts = new Map<number, Sprite>();
+  private blink = 0;
   private skirt = new Graphics();
   private groundLayer = new Container();
   private objectLayer = new Container();
@@ -45,6 +51,7 @@ export class WorldRenderer {
   private waterS: (Sprite | null)[] = [];
   private decalS: (Sprite | null)[] = [];
   private treeS: (Sprite | null)[] = [];
+  private lineS: (Sprite | null)[] = [];
   private bSprites = new Map<number, Sprite[]>();
   private waiting = new Map<string, Set<number>>();
   private waitingB = new Map<string, Set<number>>();
@@ -53,7 +60,7 @@ export class WorldRenderer {
   maxGroundRes = 2;
 
   constructor(private view: CityView, private store: SpriteStore) {
-    this.root.addChild(this.skirt, this.groundLayer, this.objectLayer, this.overlay);
+    this.root.addChild(this.skirt, this.groundLayer, this.objectLayer, this.iconLayer, this.overlay);
   }
 
   get n(): number {
@@ -69,6 +76,8 @@ export class WorldRenderer {
     this.chunkGround = [];
     this.chunkObj = [];
     this.bSprites.clear();
+    for (const b of this.bolts.values()) b.destroy();
+    this.bolts.clear();
     this.waiting.clear();
     this.waitingB.clear();
     this.refreshQueue = [];
@@ -93,6 +102,7 @@ export class WorldRenderer {
     this.waterS = new Array(n * n).fill(null);
     this.decalS = new Array(n * n).fill(null);
     this.treeS = new Array(n * n).fill(null);
+    this.lineS = new Array(n * n).fill(null);
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) this.updateTile(x, y);
     for (const b of this.view.buildings.values()) this.addBuilding(b);
     this.drawSkirt();
@@ -191,7 +201,9 @@ export class WorldRenderer {
       out.push({ kind: 'water', key: `w|${lm}|${waterNoFoamMask(m, x, y, r)}` });
     } else {
       out.push({ kind: 'terrain', key: `t|${bits}|${terrainMatFor(m, x, y)}|${terrainVariant(x, y)}` });
-      if (m.transport[y * m.n + x]) out.push({ kind: 'decal', key: `r|${roadViewMask(m, x, y, r)}|${roadRampDir(m, x, y, r)}` });
+      const ti = y * m.n + x;
+      if (m.transport[ti]) out.push({ kind: 'decal', key: `r|${roadViewMask(m, x, y, r)}|${roadRampDir(m, x, y, r)}` });
+      else if (m.zones[ti] && !m.bldg[ti]) out.push({ kind: 'decal', key: `z|${m.zones[ti]}|${bits}` });
     }
     return out;
   }
@@ -232,6 +244,27 @@ export class WorldRenderer {
     if (!hasWater) this.hide(this.waterS, vi);
     if (!hasDecal) this.hide(this.decalS, vi);
     this.updateTree(x, y, u, v, vi, min);
+    this.updateLine(x, y, u, v, vi, min);
+  }
+
+  /** Power line pylon + wires toward neighboring lines and plants. */
+  private updateLine(x: number, y: number, u: number, v: number, vi: number, min: number): void {
+    const m = this.view;
+    const n = m.n;
+    const ti = y * n + x;
+    if (!m.power[ti]) { this.hide(this.lineS, vi); return; }
+    let mask = 0;
+    for (let vd = 0; vd < 4; vd++) {
+      const d = dirFromView(vd, this.rotation);
+      const nx = x + DIR_DX[d], ny = y + DIR_DY[d];
+      if (nx < 0 || ny < 0 || nx >= n || ny >= n) continue;
+      const nt = ny * n + nx;
+      if (m.power[nt] || (m.bldg[nt] && m.buildings.get(m.bldg[nt])?.plant)) mask |= 1 << vd;
+    }
+    const { bits } = viewSlope(m, x, y, this.rotation);
+    const key = `pl|${mask}|${bits}|${m.transport[ti] ? 1 : 0}`;
+    const e = this.fetch(this.waiting, key, this.store.objRes, ti);
+    this.placeSprite(this.lineS, vi, e, this.chunkObj[this.chunkIndex(u, v)], isoX(u, v), isoY(u, v, min), (u + v) * 8 + 1);
   }
 
   private updateTree(x: number, y: number, u: number, v: number, vi: number, min: number): void {
@@ -262,7 +295,8 @@ export class WorldRenderer {
     const [ub, vb] = tileToView(b.x + s - 1, b.y + s - 1, r, n);
     const u0 = Math.min(ua, ub), v0 = Math.min(va, vb);
     const k = (b.facing - 2 + r + 8) & 3;
-    const key = `b|${b.kind}|${s}|${variantIndex(b.kind, b.variant)}|${k}`;
+    const building = b.stage >= STAGES || !!b.plant;
+    const key = building ? `b|${b.kind}|${s}|${variantIndex(b.kind, b.variant)}|${k}` : `cs|${s}|${b.stage}|${b.density}|${k}`;
     const res = this.store.objRes;
     const e = this.fetch(this.waitingB, key, res, b.id, 2);
     const sprites: Sprite[] = [];
@@ -307,14 +341,41 @@ export class WorldRenderer {
       }
       const sp = new Sprite(strips[j]);
       sp.scale.set(sc);
+      if (b.abandoned) sp.tint = ABANDONED_TINT;
       sp.position.set(left + j * HALF_W, top);
       sp.zIndex = (bu + bv) * 8 + 2;
       this.chunkObj[this.chunkIndex(bu, bv)].addChild(sp);
       sprites.push(sp);
     }
+    this.updateBolt(b, top + 6);
+  }
+
+  /** Flashing bolt over finished buildings that have no power. */
+  private updateBolt(b: Building, topY?: number): void {
+    const needs = !b.powered && !b.plant && !b.abandoned && b.stage >= STAGES;
+    const cur = this.bolts.get(b.id);
+    if (!needs) {
+      if (cur) { cur.destroy(); this.bolts.delete(b.id); }
+      return;
+    }
+    const e = this.store.request('icon|bolt', 2, () => { const bb = this.view.buildings.get(b.id); if (bb) this.updateBolt(bb); });
+    if (!e) return;
+    const n = this.n;
+    const [ua, va] = tileToView(b.x, b.y, this.rotation, n);
+    const [ub, vb] = tileToView(b.x + b.size - 1, b.y + b.size - 1, this.rotation, n);
+    const u0 = Math.min(ua, ub), v0 = Math.min(va, vb);
+    const cx = isoX(u0 + b.size / 2, v0 + b.size / 2);
+    const y = topY ?? isoY(u0 + b.size / 2, v0 + b.size / 2, b.baseHeight) - 30;
+    const sp = cur ?? new Sprite(e.texture);
+    if (!cur) { this.iconLayer.addChild(sp); this.bolts.set(b.id, sp); }
+    const k = 1 / e.res;
+    sp.scale.set(k);
+    sp.position.set(cx - e.ox * k, y - e.oy * k);
   }
 
   removeBuilding(b: Building): void {
+    const bolt = this.bolts.get(b.id);
+    if (bolt) { bolt.destroy(); this.bolts.delete(b.id); }
     const sprites = this.bSprites.get(b.id);
     if (!sprites) return;
     for (const s of sprites) s.destroy();
@@ -322,9 +383,10 @@ export class WorldRenderer {
   }
 
   /** Apply changes from a delta. */
-  applyChanges(tiles: Set<number>, added: Building[], removed: Building[]): void {
+  applyChanges(tiles: Set<number>, added: Building[], removed: Building[], updated: Building[] = []): void {
     const n = this.n;
     for (const b of removed) this.removeBuilding(b);
+    for (const b of updated) { this.removeBuilding(b); this.addBuilding(b); }
     let edge = false;
     for (const ti of tiles) {
       const x = ti % n, y = (ti - x) / n;
@@ -410,7 +472,9 @@ export class WorldRenderer {
   private refreshQueue: number[] = [];
 
   /** Per-frame work: progressive ground texture refresh after a zoom-level change. */
-  tick(): void {
+  tick(dt = 16): void {
+    this.blink += dt;
+    this.iconLayer.visible = Math.floor(this.blink / 450) % 2 === 0;
     if (!this.refreshQueue.length) return;
     const n = this.n;
     const batch = this.refreshQueue.splice(this.refreshQueue.length - 6000, 6000);

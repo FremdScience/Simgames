@@ -4,7 +4,7 @@ An original browser city-builder in the spirit of the late-90s classics: isometr
 smooth zoom, terraforming, roads, and (in later phases) zoning, utilities, services, traffic, disasters and more.
 Every sprite is generated in code by a tiny software 3D renderer — there are no image files.
 
-**Status: Phase 1A** (core engine, terrain, rendering, roads, saving). See [Roadmap](#roadmap).
+**Status: Phase 1B** (zoning and growth, power, budget, approval, goals, win/lose). See [Roadmap](#roadmap).
 
 ![A test town built from Phase 1A sample buildings](docs/screenshots/phase1a-town.png)
 
@@ -43,7 +43,7 @@ On a free GitHub plan the repository must be public for Pages to work.
 | Right / middle drag, arrows, WASD | Pan |
 | Mouse wheel, `+` / `-` | Zoom (25%–250%, smooth) |
 | `Q` / `E` | Rotate the map |
-| `R` road, `B` bulldoze, `I` query, `T` plant trees, `Esc` pan tool | Tools |
+| `R` road, `Z` zone, `P` power line, `B` bulldoze, `I` query, `T` plant trees, `Esc` pan tool | Tools |
 | `[` / `]` | Brush size for landscape tools |
 | `Ctrl+Z` | Undo (up to 10 steps, refunds cost) |
 | `Space` | Pause / resume |
@@ -56,8 +56,22 @@ On a free GitHub plan the repository must be public for Pages to work.
    (population, treasury, or approval, with an optional deadline year).
 2. **Terraform** for free with the Landscape tools (raise, lower, level, add water, plant/clear trees).
 3. **Found the city** — the clock starts. Build roads (drag; they follow an L-shape and auto-grade gentle slopes).
-4. Phase 1A only: use **Preview buildings** to place sample residential/commercial/industrial buildings and see
-   the procedural art. Real zoning and growth arrive in Phase 1B.
+4. **Zone** residential, commercial and industrial land (light, medium, dense) beside the roads. Buildings need a road
+   within 3 tiles and electricity.
+5. **Power**: build a plant (coal and hydro at first; gas, nuclear, wind, solar, microwave and fusion unlock over
+   the years) and run **power lines** to your zones. Power passes through zones, buildings and lines, and across a
+   road when both sides are developed. Unpowered buildings flash a lightning bolt.
+6. Watch the **RCI bars** (hover for the reasons), the **approval** rating and the **Budget** window (taxes per zone,
+   funding, loans). Click anything with the **query tool** to see what it needs.
+
+### Winning and losing
+
+- **Win**: reach your goal and keep the city healthy for 12 months in a row: income covers running costs, no
+  blackouts, approval at least 40%. Treasury goals count cash minus loans and need 1,000+ residents; approval goals
+  need 2,000+ residents. Milestones at 25/50/75% offer a choice of reward (cash grant or a growth boost).
+- After winning you can **keep playing** with the same economy (optionally keeping defeat conditions on).
+- **Lose**: 12 months bankrupt with every loan taken (one emergency loan is offered as a lifeline), approval under 10%
+  for two years, or missing a deadline. Plenty of warnings come first. Sandbox can't be lost.
 
 ### Saving
 
@@ -113,10 +127,12 @@ GEN_FIXTURES=1 npx vitest run tests/gen-fixtures.test.ts
 
 1. **Phase 1A** ✅ setup & deploy, terrain generation, terraforming, isometric renderer with rotation/zoom,
    procedural art, roads, bulldozer, undo, new-game screen with goals, save to file, save slots, autosave.
-2. **Phase 1B** zoning & growth, RCI demand, power, budget & taxes, loans, approval, goals, win/lose screens.
+2. **Phase 1B** ✅ zoning & growth, RCI demand with reasons, power plants & lines, pollution & land value,
+   budget & taxes, loans, approval, healthy-city goals with milestone rewards, win/lose screens.
 3. **Phase 2** water (underground view), garbage, police, fire, health, education, parks, data maps, query, graphs.
 4. **Phase 3** all road types, highways, rail, subway, buses, seaport, airport, traffic simulation.
 5. **Phase 4** ordinances, advisors, petitioners, news ticker, neighbor & business deals.
 6. **Phase 5** reward buildings, landmarks, arcologies, disasters & emergency response.
 7. **Phase 6** day/night lighting, more variety, sound & music, settings, performance, tutorial tips.
-8. **Phase 7** (optional) wealth levels, region map.
+8. **Phase 7** (optional) wealth levels, region map, **scenarios** (e.g. revive a polluted factory town, an island
+   with little land, a boomtown with a failing power plant).

@@ -19,7 +19,7 @@ describe('architecture boundaries', () => {
       for (const f of list) {
         const src = readFileSync(f, 'utf8');
         if (/from ['"](pixi\.js|preact|@preact)/.test(src) || /from ['"]\.\.\/(render|ui|audio)\//.test(src)
-          || /\b(document|window)\./.test(src) || /Math\.random\(/.test(src)) bad.push(f);
+          || /\b(document|window)\.[A-Za-z_]/.test(src) || /Math\.random\(/.test(src)) bad.push(f);
       }
     }
     expect(bad).toEqual([]);

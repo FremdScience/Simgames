@@ -4,15 +4,12 @@
  */
 import type { CityState } from '../sim/state';
 import type { Building } from '../shared/types';
+import { decodeTA, encodeTA } from './codec';
 import { SAVE_VERSION } from './migrations';
 
-export const GAME_VERSION = '0.1.0';
+export { encodeTA, decodeTA, bytesToBase64, base64ToBytes, type EncodedArray } from './codec';
 
-type TAName = 'u8' | 'u32' | 'i32' | 'f32';
-export interface EncodedArray {
-  $ta: TAName;
-  b64: string;
-}
+export const GAME_VERSION = '0.2.0';
 
 export interface SaveMeta {
   cityName: string;
@@ -35,41 +32,8 @@ export interface SaveFile {
   state: Record<string, unknown>;
 }
 
-export function encodeTA(arr: Uint8Array | Uint32Array | Int32Array | Float32Array): EncodedArray {
-  const name: TAName = arr instanceof Uint8Array ? 'u8' : arr instanceof Uint32Array ? 'u32' : arr instanceof Int32Array ? 'i32' : 'f32';
-  const bytes = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
-  return { $ta: name, b64: bytesToBase64(bytes) };
-}
-
-export function decodeTA(e: EncodedArray): Uint8Array | Uint32Array | Int32Array | Float32Array {
-  const bytes = base64ToBytes(e.b64);
-  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-  switch (e.$ta) {
-    case 'u8': return new Uint8Array(buf);
-    case 'u32': return new Uint32Array(buf);
-    case 'i32': return new Int32Array(buf);
-    case 'f32': return new Float32Array(buf);
-  }
-}
-
-export function bytesToBase64(bytes: Uint8Array): string {
-  let bin = '';
-  const CHUNK = 0x8000;
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK) as unknown as number[]);
-  }
-  return btoa(bin);
-}
-
-export function base64ToBytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
 /** Convert a CityState into a save file object. */
-export function serializeState(state: CityState, population = 0): SaveFile {
+export function serializeState(state: CityState, population = state.stats.population): SaveFile {
   const dpm = 30;
   const totalMonths = Math.floor(state.day / dpm);
   const body: Record<string, unknown> = {
@@ -84,13 +48,26 @@ export function serializeState(state: CityState, population = 0): SaveFile {
     trees: encodeTA(state.trees),
     transport: encodeTA(state.transport),
     zones: encodeTA(state.zones),
+    power: encodeTA(state.power),
     bldg: encodeTA(state.bldg),
+    landValue: encodeTA(state.landValue),
+    pollution: encodeTA(state.pollution),
     buildings: Array.from(state.buildings.values()),
     nextBuildingId: state.nextBuildingId,
     history: state.history,
     messages: state.messages,
     settings: state.settings,
     month: state.month,
+    budget: state.budget,
+    loans: state.loans,
+    nextLoanId: state.nextLoanId,
+    approval: state.approval,
+    demand: state.demand,
+    stats: state.stats,
+    goal: state.goal,
+    report: state.report,
+    lastReport: state.lastReport,
+    tipsShown: state.tipsShown,
   };
   return {
     format: 'simbuilder',
@@ -121,8 +98,11 @@ export function deserializeState(save: SaveFile): CityState {
   const trees = decodeTA(s.trees) as Uint8Array;
   const transport = decodeTA(s.transport) as Uint8Array;
   const zones = decodeTA(s.zones) as Uint8Array;
+  const power = decodeTA(s.power) as Uint8Array;
   const bldg = decodeTA(s.bldg) as Uint32Array;
-  if (heights.length !== (n + 1) * (n + 1) || trees.length !== n * n || bldg.length !== n * n) {
+  const landValue = decodeTA(s.landValue) as Uint8Array;
+  const pollution = decodeTA(s.pollution) as Uint8Array;
+  if (heights.length !== (n + 1) * (n + 1) || trees.length !== n * n || bldg.length !== n * n || power.length !== n * n) {
     throw new Error('Save file is damaged (map layers have the wrong size).');
   }
   const buildings = new Map<number, Building>();
@@ -139,12 +119,25 @@ export function deserializeState(save: SaveFile): CityState {
     trees,
     transport,
     zones,
+    power,
     bldg,
+    landValue,
+    pollution,
     buildings,
     nextBuildingId: s.nextBuildingId,
     history: s.history ?? [],
     messages: s.messages ?? [],
     settings: s.settings,
     month: s.month ?? { income: 0, expenses: 0 },
+    budget: s.budget,
+    loans: s.loans,
+    nextLoanId: s.nextLoanId,
+    approval: s.approval,
+    demand: s.demand,
+    stats: s.stats,
+    goal: s.goal,
+    report: s.report,
+    lastReport: s.lastReport,
+    tipsShown: s.tipsShown ?? 0,
   };
 }

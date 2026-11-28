@@ -7,8 +7,10 @@ const KEYS: [string, string][] = [
   ['Mouse wheel, + / -', 'Zoom'],
   ['Q / E', 'Rotate the map'],
   ['R', 'Road tool'],
+  ['Z', 'Zone tool (choose type in the Zones menu)'],
+  ['P', 'Power line tool'],
   ['B', 'Bulldozer'],
-  ['I', 'Query tool'],
+  ['I', 'Query tool: click anything to see what it needs'],
   ['T', 'Plant trees'],
   ['[ / ]', 'Brush size (landscape tools)'],
   ['Esc', 'Back to pan tool'],
@@ -27,7 +29,7 @@ export function HelpWindow() {
           <div class="help-grid">
             {KEYS.map(([k, v]) => <><kbd>{k}</kbd><span>{v}</span></>)}
           </div>
-          <p class="muted" style={{ fontSize: 12 }}>Roads follow the drag as an L-shape and grade gentle slopes automatically. Terraforming is free before you found the city.</p>
+          <p class="muted" style={{ fontSize: 12 }}>Getting started: build a road, zone residential and some industrial land beside it, then build a power plant and run a power line to the zones. Power passes through zones, buildings and power lines, and across a road when both sides are developed. Watch the RCI bars to see what the city needs, and use the query tool on anything that is not growing.</p>
           <div class="row-actions"><button class="btn" onClick={close}>Close</button></div>
         </div>
       </div>

@@ -14,6 +14,8 @@ export interface MapLayers {
   trees: Uint8Array; // n^2
   transport: Uint8Array; // n^2
   bldg: Uint32Array; // n^2
+  zones: Uint8Array; // n^2
+  power: Uint8Array; // n^2
 }
 
 export function cornerIndex(n: number, cx: number, cy: number): number {
@@ -89,8 +91,19 @@ export function cornerLockedBy(m: MapLayers, ci: number, isLockedTile: (ti: numb
   return false;
 }
 
-export function tileHasStructure(m: MapLayers, ti: number): boolean {
-  return m.transport[ti] !== 0 || m.bldg[ti] !== 0;
+export function tileHasStructure(m: Pick<MapLayers, 'transport' | 'bldg' | 'power'>, ti: number): boolean {
+  return m.transport[ti] !== 0 || m.bldg[ti] !== 0 || m.power[ti] !== 0;
+}
+
+/**
+ * Axis of a linear network on a tile from its 4 neighbors: 1 = along x, 2 = along y,
+ * 0 = isolated, 3 = both (junction/corner).
+ */
+export function networkAxis(layer: Uint8Array, n: number, x: number, y: number): 0 | 1 | 2 | 3 {
+  const at = (tx: number, ty: number) => tx >= 0 && ty >= 0 && tx < n && ty < n && layer[ty * n + tx] !== 0;
+  const ax = at(x - 1, y) || at(x + 1, y);
+  const ay = at(x, y - 1) || at(x, y + 1);
+  return ((ax ? 1 : 0) | (ay ? 2 : 0)) as 0 | 1 | 2 | 3;
 }
 
 /**

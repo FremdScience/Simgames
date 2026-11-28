@@ -13,6 +13,7 @@ export class CityView implements MapLayers {
   trees: Uint8Array;
   transport: Uint8Array;
   zones: Uint8Array;
+  power: Uint8Array;
   bldg: Uint32Array;
   buildings = new Map<number, Building>();
 
@@ -23,12 +24,13 @@ export class CityView implements MapLayers {
     this.trees = w.trees;
     this.transport = w.transport;
     this.zones = w.zones;
+    this.power = w.power;
     this.bldg = w.bldg;
     for (const b of w.buildings) this.buildings.set(b.id, b);
   }
 
   /** Apply a delta; returns world tile indices whose appearance may have changed. */
-  applyDelta(d: WorldDelta): { tiles: Set<number>; added: Building[]; removed: Building[] } {
+  applyDelta(d: WorldDelta): { tiles: Set<number>; added: Building[]; removed: Building[]; updated: Building[] } {
     const n = this.n;
     const W = n + 1;
     const tiles = new Set<number>();
@@ -53,15 +55,22 @@ export class CityView implements MapLayers {
       this.trees[ti] = d.trees[i];
       this.transport[ti] = d.transport[i];
       this.zones[ti] = d.zones[i];
+      this.power[ti] = d.power[i];
       this.bldg[ti] = d.bldg[i];
       touch(ti % n, Math.floor(ti / n));
     }
     const added: Building[] = [];
     const removed: Building[] = [];
+    const updated: Building[] = [];
     for (const op of d.buildings) {
       if (op.op === 'add') {
         this.buildings.set(op.b.id, op.b);
         added.push(op.b);
+      } else if (op.op === 'update') {
+        if (this.buildings.has(op.b.id)) {
+          this.buildings.set(op.b.id, op.b);
+          updated.push(op.b);
+        }
       } else {
         const b = this.buildings.get(op.id);
         if (b) {
@@ -70,6 +79,6 @@ export class CityView implements MapLayers {
         }
       }
     }
-    return { tiles, added, removed };
+    return { tiles, added, removed, updated };
   }
 }

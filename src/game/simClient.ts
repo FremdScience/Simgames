@@ -1,6 +1,6 @@
 /** Main-thread handle to the simulation worker. */
 import type { SpeedName } from '../config/balance';
-import type { Command, CommandResult, FromWorker, HudStats, WorldDelta, WorldInit } from '../shared/protocol';
+import type { Command, CommandResult, FromWorker, GameEvent, HudStats, QueryResult, WorldDelta, WorldInit } from '../shared/protocol';
 import type { GameMessage, NewGameParams } from '../shared/types';
 import type { SaveFile } from '../save/serialize';
 
@@ -10,6 +10,7 @@ export interface SimHandlers {
   stats(s: HudStats): void;
   messages(m: GameMessage[]): void;
   yearStart(year: number): void;
+  event(e: GameEvent): void;
   error(msg: string): void;
 }
 
@@ -18,6 +19,7 @@ export class SimClient {
   private nextId = 1;
   private pending = new Map<number, (r: CommandResult) => void>();
   private snapshots = new Map<number, (s: SaveFile) => void>();
+  private queries = new Map<number, (r: QueryResult | null) => void>();
 
   constructor(private h: SimHandlers) {
     this.worker = new Worker(new URL('../sim/worker.ts', import.meta.url), { type: 'module' });
@@ -32,6 +34,13 @@ export class SimClient {
       case 'stats': this.h.stats(m.stats); break;
       case 'messages': this.h.messages(m.messages); break;
       case 'yearStart': this.h.yearStart(m.year); break;
+      case 'event': this.h.event(m.event); break;
+      case 'queryResult': {
+        const cb = this.queries.get(m.reqId);
+        this.queries.delete(m.reqId);
+        cb?.(m.result);
+        break;
+      }
       case 'error': this.h.error(m.message); break;
       case 'cmdResult': {
         const cb = this.pending.get(m.id);
@@ -73,6 +82,14 @@ export class SimClient {
     return new Promise((resolve) => {
       this.snapshots.set(reqId, resolve);
       this.worker.postMessage({ type: 'snapshot', reqId });
+    });
+  }
+
+  query(x: number, y: number): Promise<QueryResult | null> {
+    const reqId = this.nextId++;
+    return new Promise((resolve) => {
+      this.queries.set(reqId, resolve);
+      this.worker.postMessage({ type: 'query', reqId, x, y });
     });
   }
 

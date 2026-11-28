@@ -16,6 +16,8 @@ export const Icons = {
   level: () => <P><><path d="M3 14h18" /><path d="M5 18h14M7 10h10" /></></P>,
   water: () => <P><><path d="M12 3c3 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.5 6-11z" /></></P>,
   trees: () => <P><><path d="M12 2l5 8h-3l4 6H6l4-6H7z" /><path d="M12 16v6" /></></P>,
+  zone: () => <P><><path d="M3 9l9-5 9 5-9 5z" /><path d="M3 14l9 5 9-5" /><path d="M8 7.8l8 4.4M16 7.8l-8 4.4" /></></P>,
+  power: () => <P><path d="M13 2L5 14h6l-1 8 8-12h-6z" /></P>,
   plop: () => <P><><path d="M4 21V9l5-3v15M9 21V4l7 3v14M16 21v-9l4 2v7" /><path d="M2 21h20" /></></P>,
   rotL: () => <P><><path d="M4 12a8 8 0 1 0 3-6.2" /><path d="M4 3v4h4" /></></P>,
   rotR: () => <P><><path d="M20 12a8 8 0 1 1-3-6.2" /><path d="M20 3v4h-4" /></></P>,

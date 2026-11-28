@@ -35,7 +35,7 @@ export function NewGame() {
       const n = 128;
       const terrain: TerrainParams = { mode, seed, hills, water, trees };
       const t = generateTerrain(n, terrain);
-      const cv = renderMinimap({ n, waterLevel: BALANCE.map.waterLevel, heights: t.heights, trees: t.trees, transport: new Uint8Array(n * n), bldg: new Uint32Array(n * n) }, 180);
+      const cv = renderMinimap({ n, waterLevel: BALANCE.map.waterLevel, heights: t.heights, trees: t.trees, transport: new Uint8Array(n * n), bldg: new Uint32Array(n * n), zones: new Uint8Array(n * n), power: new Uint8Array(n * n) }, 180);
       const ctx = canvasRef.current?.getContext('2d');
       if (ctx) ctx.drawImage(cv, 0, 0);
     }, 120);
@@ -54,9 +54,10 @@ export function NewGame() {
   };
 
   const start = () => {
+    const floor = goalType === 'treasury' ? BALANCE.difficulty[difficulty].startFunds + BALANCE.goals.treasuryMinAboveStart : 0;
     const goal: GoalConfig = difficulty === 'sandbox'
       ? { type: 'none', target: 0 }
-      : { type: goalType, target: goalTarget, deadlineYear: deadlineOn ? deadline : null };
+      : { type: goalType, target: Math.max(floor, goalTarget), deadlineYear: deadlineOn ? deadline : null };
     const params: NewGameParams = {
       cityName, mayorName, difficulty, size: BALANCE.map.sizes[size],
       terrain: { mode, seed, hills, water, trees }, startYear, goal,
@@ -65,6 +66,7 @@ export function NewGame() {
   };
 
   const sandbox = difficulty === 'sandbox';
+  const minCash = BALANCE.difficulty[difficulty].startFunds + BALANCE.goals.treasuryMinAboveStart;
   const fmt = (v: number) => (v >= 1_000_000 ? `${v / 1_000_000}M` : `${v / 1000}k`);
 
   return (
@@ -136,8 +138,9 @@ export function NewGame() {
             )}
             {goalType === 'treasury' && (
               <div class="preset-row">
-                {CASH_PRESETS.map((p) => <button class={`btn small ${goalTarget === p ? 'active' : ''}`} onClick={() => setGoalTarget(p)}>${fmt(p)}</button>)}
-                <input class="field" style={{ width: 120 }} type="number" min={10000} step={10000} value={goalTarget} onInput={(e) => setGoalTarget(Math.max(10000, +e.currentTarget.value))} />
+                {CASH_PRESETS.filter((p) => p >= minCash).map((p) => <button class={`btn small ${goalTarget === p ? 'active' : ''}`} onClick={() => setGoalTarget(p)}>${fmt(p)}</button>)}
+                <input class="field" style={{ width: 120 }} type="number" min={minCash} step={10000} value={goalTarget} onInput={(e) => setGoalTarget(Math.max(minCash, +e.currentTarget.value))} />
+                <span class="muted" style={{ alignSelf: 'center', fontSize: 11 }}>needs {BALANCE.goals.treasuryMinPopulation.toLocaleString()}+ residents</span>
               </div>
             )}
             {goalType === 'approval' && (
@@ -150,7 +153,12 @@ export function NewGame() {
               <span style={{ minWidth: 0 }}>Time limit: reach it before</span>
               <input class="field" style={{ width: 90 }} type="number" min={startYear + 5} value={deadline} disabled={!deadlineOn} onInput={(e) => setDeadline(Math.max(startYear + 5, +e.currentTarget.value))} />
             </label>
-            <p class="muted" style={{ fontSize: 12, margin: 0 }}>Growth, approval and win/lose rules switch on in Phase 1B; your goal is saved with the city.</p>
+            <p class="muted" style={{ fontSize: 12, margin: 0 }}>
+              To win, reach the target and then keep the city healthy for {BALANCE.goals.healthyMonths} months in a row: income must cover
+              running costs, no blackouts, and approval of at least {BALANCE.goals.minApproval}%. Treasury goals count cash minus loans.
+              {goalType === 'approval' && ` Approval goals need at least ${BALANCE.goals.approvalMinPopulation.toLocaleString()} residents.`}
+              {' '}You lose if you stay bankrupt with every loan taken for a year, or approval stays under {BALANCE.lose.ousterApproval}% for two years.
+            </p>
           </fieldset>
         </div>
         <div class="ng-actions">

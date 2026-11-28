@@ -58,3 +58,36 @@ browser), this log records what SimBuilder does and why.
   older saves step by step, and a committed fixture save per version is loaded by the test suite.
 - Thumbnails are stored with browser slots, not in the file.
 - Undo history is not saved.
+
+## Phase 1B (simulation)
+
+- **Victory needs a healthy city.** The target must be met while income covers running costs, there are no
+  blackouts and approval is at least 40%, for 12 consecutive months. Treasury goals count cash minus outstanding
+  loans and need 1,000+ residents (and the target must be at least $50k above the starting funds); approval goals
+  need 2,000+ residents. All thresholds live in `balance.ts`. (Adopted from design feedback: it prevents winning
+  with an empty city, borrowed cash or an unsustainable spike.)
+- **Keep playing** after a win keeps the full economy; a checkbox decides whether defeat conditions still apply
+  (default off). This replaces the original "sandbox-style continuation", which would have switched off the money
+  game just when the city gets interesting.
+- **Milestones** (25/50/75%) offer a choice: a cash grant ($2 per citizen, $5k–$60k) or a 12-month demand boost. The
+  offer waits in the goal panel and never pauses the game; a new milestone auto-grants an unclaimed earlier one.
+- **Emergency loan**: when broke with every loan taken, one emergency loan ($25k at double interest) is offered,
+  at most once per decade; no regular loans while it's outstanding.
+- **Power across roads**: roads don't carry power, but a road tile with zones/buildings on both sides passes power
+  across (so developed blocks share power without a power line at every street), while reaching new land over open
+  ground still needs a power line.
+- **Hydro dams are 1×1** and must touch water (as in the classics); larger dams didn't fit natural shorelines.
+- Zoned land conducts power even before it's developed (classic behavior).
+- **Growth** visits each zoned tile twice a month. A new building needs road access, power and positive demand;
+  bigger footprints are likelier with high demand and land value. Construction takes 3 stages of 25 days.
+  Occupancy follows demand and desirability; buildings empty for 6 months are abandoned and may be reoccupied when
+  conditions improve. Full, desirable buildings occasionally merge into a bigger building.
+- **Demand**: residential follows jobs (plus newcomers while the city is small), commercial follows residents,
+  industry follows outside markets and the workforce; taxes, pollution and blackouts shift all three. The top
+  reasons are shown in the RCI tooltip.
+- **Pollution** comes from industry and dirty power plants and spreads a few tiles; it lowers land value, residential
+  desirability and approval. **Land value** rises near water, on high ground, near trees and near downtown.
+- **Taxes** are per zone (0–20%, neutral 7%). Tax income scales with occupancy and land value.
+- **Getting-started tips** appear once each in the ticker (road → zones → power → connect → commercial demand →
+  plant capacity → budget). A fuller tutorial is Phase 6.
+- The Phase 1A "Preview buildings" tool is now Sandbox-only ("Place any building").

@@ -7,7 +7,7 @@ function flatMap(n = 16, h = 10): MapLayers {
   return {
     n, waterLevel: 8,
     heights: new Uint8Array((n + 1) ** 2).fill(h),
-    trees: new Uint8Array(n * n), transport: new Uint8Array(n * n), bldg: new Uint32Array(n * n),
+    trees: new Uint8Array(n * n), transport: new Uint8Array(n * n), bldg: new Uint32Array(n * n), zones: new Uint8Array(n * n), power: new Uint8Array(n * n),
   };
 }
 

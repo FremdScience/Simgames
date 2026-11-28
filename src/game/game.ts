@@ -6,8 +6,8 @@ import { Application, Graphics } from 'pixi.js';
 import { BALANCE, type SpeedName } from '../config/balance';
 import type { Command, HudStats, WorldInit } from '../shared/protocol';
 import { cornerToView, isoX, isoY, tileToView } from '../shared/geom';
-import { planBuilding, planBulldoze, planRoad } from '../shared/plans';
-import { cornerIndex, isWaterTile, tileCorners } from '../shared/terrain';
+import { planBuilding, planBulldoze, planDezone, planPlant, planPowerLine, planRoad, planZone } from '../shared/plans';
+import { cornerIndex, tileCorners } from '../shared/terrain';
 import type { NewGameParams, Rotation } from '../shared/types';
 import { Camera } from '../render/camera';
 import { CityView } from '../render/cityView';
@@ -19,7 +19,7 @@ import { encodeSaveFile, saveFileName } from '../save/format';
 import type { SaveFile } from '../save/serialize';
 import { nextAutosaveSlot, writeSlot } from '../save/slots';
 import {
-  cursorInfo, flyout, fps, loadingText, messages, rotationSig, screen, settings, stats, toast, tool, zoomLevel,
+  cursorInfo, endScreen, flyout, fps, loadingText, messages, queryInfo, rotationSig, screen, settings, stats, toast, tool, zoomLevel,
 } from '../ui/state';
 import { qualityRes } from './settings';
 import { SimClient } from './simClient';
@@ -28,8 +28,7 @@ export type StartSpec = { type: 'new'; params: NewGameParams } | { type: 'load';
 
 type Drag =
   | { kind: 'pan'; sx: number; sy: number }
-  | { kind: 'road'; x0: number; y0: number; x1: number; y1: number }
-  | { kind: 'bulldoze'; x0: number; y0: number; x1: number; y1: number }
+  | { kind: 'road' | 'bulldoze' | 'zone' | 'dezone' | 'powerLine'; x0: number; y0: number; x1: number; y1: number }
   | { kind: 'brush'; stroke: number; level: number; last: number };
 
 const BRUSH_REPEAT_MS = 130;
@@ -63,7 +62,7 @@ export class Game {
       delta: (d) => {
         if (!this.view || !this.world) return;
         const ch = this.view.applyDelta(d);
-        this.world.applyChanges(ch.tiles, ch.added, ch.removed);
+        this.world.applyChanges(ch.tiles, ch.added, ch.removed, ch.updated);
         this.previewDirty = true;
       },
       stats: (s) => { this.lastStats = s; stats.value = s; },
@@ -72,6 +71,10 @@ export class Game {
         for (const msg of m) toast(msg.text, msg.kind === 'warning' ? 'warning' : msg.kind === 'success' ? 'success' : 'info', 5000);
       },
       yearStart: (year) => this.onYearStart(year),
+      event: (e) => {
+        if (e.kind === 'won') { endScreen.value = { kind: 'won', summary: e.summary }; this.setSpeed('paused'); }
+        else if (e.kind === 'lost') { endScreen.value = { kind: 'lost', reason: e.reason, summary: e.summary }; this.setSpeed('paused'); }
+      },
       error: (msg) => toast(`Simulation error: ${msg}`, 'error', 8000),
     });
   }
@@ -159,7 +162,7 @@ export class Game {
     const [x1, y1] = cam.screenToWorld(cam.width, cam.height);
     this.world.cull(x0 - 64, y0 - 64, x1 + 64, y1 + 64);
     this.world.setZoomForTextures(cam.zoom, this.app.renderer.resolution);
-    this.world.tick();
+    this.world.tick(dt);
     zoomLevel.value = Math.round(cam.zoom * 100) / 100;
     // Brush tools repeat while the mouse is held.
     if (this.drag?.kind === 'brush' && this.elapsed - this.drag.last > BRUSH_REPEAT_MS) {
@@ -247,11 +250,11 @@ export class Game {
     const p = this.pickAt(sx, sy);
     if (!p) return;
     switch (t) {
-      case 'road':
-        this.drag = { kind: 'road', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+      case 'road': case 'bulldoze': case 'zone': case 'dezone': case 'powerLine':
+        this.drag = { kind: t, x0: p.x, y0: p.y, x1: p.x, y1: p.y };
         break;
-      case 'bulldoze':
-        this.drag = { kind: 'bulldoze', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+      case 'plant':
+        this.command({ type: 'plant', kind: tool.value.plant, x: p.x, y: p.y });
         break;
       case 'raise': case 'lower': case 'level': case 'water': case 'treesAdd': case 'treesRemove': {
         const level = this.view.heights[cornerIndex(this.view.n, p.cx, p.cy)];
@@ -289,8 +292,13 @@ export class Game {
     this.drag = null;
     if (!d) return;
     this.app.canvas.releasePointerCapture?.(e.pointerId);
-    if (d.kind === 'road') this.command({ type: 'road', x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 });
-    else if (d.kind === 'bulldoze') this.command({ type: 'bulldoze', x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 });
+    if (d.kind === 'pan' || d.kind === 'brush') return;
+    const r = { x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 };
+    if (d.kind === 'road') this.command({ type: 'road', ...r });
+    else if (d.kind === 'bulldoze') this.command({ type: 'bulldoze', ...r });
+    else if (d.kind === 'zone') this.command({ type: 'zone', ...r, zone: tool.value.zone.kind, density: tool.value.zone.density });
+    else if (d.kind === 'dezone') this.command({ type: 'dezone', ...r });
+    else if (d.kind === 'powerLine') this.command({ type: 'powerLine', ...r });
     this.previewDirty = true;
   }
 
@@ -311,6 +319,8 @@ export class Game {
       case 'KeyR': setTool('road'); break;
       case 'KeyI': setTool('query'); break;
       case 'KeyT': setTool('treesAdd'); break;
+      case 'KeyZ': setTool('zone'); break;
+      case 'KeyP': setTool('powerLine'); break;
       case 'BracketLeft': tool.value = { ...tool.value, brush: Math.max(0, tool.value.brush - 1) }; this.previewDirty = true; break;
       case 'BracketRight': tool.value = { ...tool.value, brush: Math.min(5, tool.value.brush + 1) }; this.previewDirty = true; break;
       case 'Space': e.preventDefault(); this.togglePause(); break;
@@ -355,23 +365,16 @@ export class Game {
     this.command({ type: 'undo' });
   }
 
-  private query(p: Pick): void {
-    const m = this.view!;
-    const ti = p.y * m.n + p.x;
-    const parts = [`Tile ${p.x}, ${p.y}`, `Height ${Math.round(p.h)}`];
-    if (isWaterTile(m, p.x, p.y)) parts.push('Water');
-    if (m.transport[ti]) parts.push('Road');
-    if (m.trees[ti]) parts.push(`Trees (density ${m.trees[ti]})`);
-    const b = m.buildings.get(m.bldg[ti]);
-    if (b) parts.push(`Building: ${describeKind(b.kind)}, ${b.size}x${b.size}`);
-    toast(parts.join(' · '), 'info', 5000);
+  private async query(p: Pick): Promise<void> {
+    const r = await this.sim.query(p.x, p.y);
+    if (r) queryInfo.value = { ...r, x: p.x, y: p.y };
   }
 
   private updateHover(): void {
     if (!this.mouse.inside && !this.drag) { this.hover = null; return; }
     this.hover = this.pickAt(this.mouse.x, this.mouse.y);
     const d = this.drag;
-    if (this.hover && d && (d.kind === 'road' || d.kind === 'bulldoze')) {
+    if (this.hover && d && d.kind !== 'pan' && d.kind !== 'brush') {
       d.x1 = this.hover.x;
       d.y1 = this.hover.y;
     }
@@ -427,6 +430,47 @@ export class Game {
       for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) tile(x, y, 0xff9040, 0.3);
       const plan = planBulldoze(m, x0, y0, x1, y1, (id) => m.buildings.get(id)?.size ?? 1);
       if (plan.ok) info(`Bulldoze $${plan.cost.toLocaleString()}`);
+      return;
+    }
+    const rect = d && d.kind !== 'pan' && d.kind !== 'brush' ? d : { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+    if (t.id === 'zone' || t.id === 'dezone') {
+      const { x0, y0, x1, y1 } = rect;
+      const color = t.id === 'dezone' ? 0xff9040 : t.zone.kind === 'res' ? 0x5cc860 : t.zone.kind === 'com' ? 0x508ce6 : 0xecc440;
+      if (t.id === 'zone') {
+        const plan = planZone(m, x0, y0, x1, y1, t.zone.kind, t.zone.density);
+        const ok = new Set(plan.tiles);
+        for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) {
+          for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) {
+            if (x < 0 || y < 0 || x >= m.n || y >= m.n) continue;
+            const yes = ok.has(y * m.n + x);
+            tile(x, y, yes ? color : 0x888888, yes ? 0.35 : 0.12);
+          }
+        }
+        info(`${describeKind(`${t.zone.kind}-${t.zone.density}`)} zone: ${plan.tiles.length} tiles, $${plan.cost.toLocaleString()}`);
+      } else {
+        const plan = planDezone(m, x0, y0, x1, y1, (id) => m.buildings.get(id)?.size ?? 1);
+        for (const ti of plan.tiles) tile(ti % m.n, Math.floor(ti / m.n), color, 0.3);
+        info(plan.buildings.length ? `De-zone (demolishes ${plan.buildings.length} buildings) $${plan.cost.toLocaleString()}` : 'De-zone');
+      }
+      return;
+    }
+    if (t.id === 'powerLine') {
+      if (d && d.kind === 'powerLine') {
+        const plan = planPowerLine(m, d.x0, d.y0, d.x1, d.y1);
+        for (const pt of plan.tiles) tile(pt.x, pt.y, pt.ok ? 0xffe050 : bad);
+        info(plan.ok ? `$${plan.cost.toLocaleString()}` : plan.reason ?? "Can't build here", !plan.ok);
+      } else {
+        tile(p.x, p.y, 0xffe050, 0.25);
+        info(`Power line $${BALANCE.costs.powerLine}/tile, drag to build`);
+      }
+      return;
+    }
+    if (t.id === 'plant') {
+      const spec = BALANCE.power.plants[t.plant];
+      const st = this.lastStats;
+      const plan = planPlant(m, t.plant, p.x, p.y, st?.year ?? 0, st?.difficulty === 'sandbox');
+      for (const pt of plan.tiles) tile(pt.x, pt.y, pt.ok && plan.ok ? good : bad);
+      info(plan.ok ? `${spec.name}: ${spec.output.toLocaleString()} MW, $${plan.cost.toLocaleString()}` : plan.reason ?? "Can't build here", !plan.ok);
       return;
     }
     if (t.id === 'plop') {

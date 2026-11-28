@@ -3,13 +3,13 @@
  * (valid/invalid, cost) and the simulation runs the exact same code to apply them,
  * so what you see is what you get.
  */
-import { BALANCE } from '../config/balance';
+import { BALANCE, type PlantKind } from '../config/balance';
 import { DIR_DX, DIR_DY } from './geom';
 import {
-  HeightOverlay, MapLayers, RoadAxis, cornerLockedBy, inBounds, isWaterTile, propagateTargets,
+  HeightOverlay, MapLayers, RoadAxis, cornerLockedBy, inBounds, isWaterTile, networkAxis, propagateTargets,
   slopeSupportsAxis, tileCornerIndices, tileHasStructure, tileRoadSlope,
 } from './terrain';
-import type { Rotation } from './types';
+import { type Rotation, type ZoneKind, zoneCode } from './types';
 
 export interface PlanTile {
   x: number;
@@ -82,6 +82,10 @@ export function planRoad(m: MapLayers, x0: number, y0: number, x1: number, y1: n
     };
     if (m.bldg[ti] !== 0) { fail('A building is in the way.'); continue; }
     if (isWaterTile(m, p.x, p.y)) { fail('Roads cannot cross water yet (bridges arrive in Phase 3).'); continue; }
+    if (m.power[ti] !== 0) {
+      const la = networkAxis(m.power, n, p.x, p.y);
+      if (p.axis === 3 || la === 3 || la === p.axis || (la === 0 && path.length > 1)) { fail('Roads can only cross power lines at right angles.'); continue; }
+    }
 
     const ci = tileCornerIndices(n, p.x, p.y);
     const hs = ci.map((c) => hv.get(c));
@@ -167,6 +171,7 @@ export interface BulldozePlan {
   ok: boolean;
   cost: number;
   roads: number[];
+  lines: number[];
   trees: number[];
   buildings: number[];
 }
@@ -180,21 +185,23 @@ export function planBulldoze(
   const minY = Math.max(0, Math.min(y0, y1));
   const maxY = Math.min(n - 1, Math.max(y0, y1));
   const roads: number[] = [];
+  const lines: number[] = [];
   const trees: number[] = [];
   const bset = new Set<number>();
   for (let y = minY; y <= maxY; y++) {
     for (let x = minX; x <= maxX; x++) {
       const ti = y * n + x;
-      if (m.bldg[ti]) bset.add(m.bldg[ti]);
-      else if (m.transport[ti]) roads.push(ti);
-      else if (m.trees[ti]) trees.push(ti);
+      if (m.bldg[ti]) { bset.add(m.bldg[ti]); continue; }
+      if (m.transport[ti]) roads.push(ti);
+      if (m.power[ti]) lines.push(ti);
+      if (!m.transport[ti] && !m.power[ti] && m.trees[ti]) trees.push(ti);
     }
   }
   const c = BALANCE.costs.bulldoze;
-  let cost = roads.length * c.road + trees.length * c.tree;
+  let cost = roads.length * c.road + lines.length * c.road + trees.length * c.tree;
   for (const id of bset) cost += buildingSize(id) ** 2 * c.buildingPerTile;
   const buildings = Array.from(bset);
-  return { ok: roads.length + trees.length + buildings.length > 0, cost, roads, trees, buildings };
+  return { ok: roads.length + lines.length + trees.length + buildings.length > 0, cost, roads, lines, trees, buildings };
 }
 
 export interface BuildingPlan {
@@ -252,4 +259,100 @@ export function chooseFacing(m: MapLayers, x: number, y: number, size: number): 
     }
   }
   return 2;
+}
+
+// ------------------------------------------------------------------ zoning
+
+export interface ZonePlan {
+  ok: boolean;
+  cost: number;
+  /** Tiles that will receive the zone. */
+  tiles: number[];
+}
+
+function rectTiles(n: number, x0: number, y0: number, x1: number, y1: number): number[] {
+  const out: number[] = [];
+  for (let y = Math.max(0, Math.min(y0, y1)); y <= Math.min(n - 1, Math.max(y0, y1)); y++) {
+    for (let x = Math.max(0, Math.min(x0, x1)); x <= Math.min(n - 1, Math.max(x0, x1)); x++) out.push(y * n + x);
+  }
+  return out;
+}
+
+/** Zone every empty land tile in the rectangle (existing zones without buildings are re-zoned). */
+export function planZone(m: MapLayers, x0: number, y0: number, x1: number, y1: number, kind: ZoneKind, density: 1 | 2 | 3): ZonePlan {
+  const n = m.n;
+  const code = zoneCode(kind, density);
+  const tiles = rectTiles(n, x0, y0, x1, y1).filter((ti) => {
+    if (m.zones[ti] === code || tileHasStructure(m, ti)) return false;
+    return !isWaterTile(m, ti % n, Math.floor(ti / n));
+  });
+  const cost = tiles.length * BALANCE.costs.zone[density];
+  return { ok: tiles.length > 0, cost, tiles };
+}
+
+export interface DezonePlan {
+  ok: boolean;
+  cost: number;
+  tiles: number[];
+  buildings: number[];
+}
+
+export function planDezone(m: MapLayers, x0: number, y0: number, x1: number, y1: number, buildingSize: (id: number) => number): DezonePlan {
+  const tiles = rectTiles(m.n, x0, y0, x1, y1).filter((ti) => m.zones[ti] !== 0);
+  const ids = new Set<number>();
+  for (const ti of tiles) if (m.bldg[ti]) ids.add(m.bldg[ti]);
+  let cost = 0;
+  for (const id of ids) cost += buildingSize(id) ** 2 * BALANCE.costs.bulldoze.buildingPerTile;
+  return { ok: tiles.length > 0, cost, tiles, buildings: Array.from(ids) };
+}
+
+// -------------------------------------------------------------- power lines
+
+export function planPowerLine(m: MapLayers, x0: number, y0: number, x1: number, y1: number): RoadPlan {
+  const n = m.n;
+  const path = lPath(x0, y0, x1, y1).filter((p) => inBounds(n, p.x, p.y));
+  const tiles: PlanTile[] = [];
+  let ok = path.length > 0;
+  let reason: string | undefined;
+  let cost = 0;
+  const clearTrees: number[] = [];
+  for (const p of path) {
+    const ti = p.y * n + p.x;
+    const fail = (why: string) => { tiles.push({ x: p.x, y: p.y, ok: false }); ok = false; reason ??= why; };
+    if (m.power[ti]) { tiles.push({ x: p.x, y: p.y, ok: true, existing: true }); continue; }
+    if (m.bldg[ti]) { fail('A building is in the way.'); continue; }
+    if (m.transport[ti]) {
+      const ra = networkAxis(m.transport, n, p.x, p.y);
+      if (p.axis === 3 || ra === 3 || ra === p.axis || (ra === 0 && path.length > 1)) { fail('Power lines can only cross roads at right angles.'); continue; }
+    }
+    const water = isWaterTile(m, p.x, p.y);
+    cost += water ? BALANCE.costs.powerLineWater : BALANCE.costs.powerLine;
+    if (m.trees[ti]) { clearTrees.push(ti); cost += BALANCE.costs.bulldoze.tree; }
+    tiles.push({ x: p.x, y: p.y, ok: true });
+  }
+  return { ok, reason, tiles, cost, heights: new Map(), clearTrees };
+}
+
+// ------------------------------------------------------------- power plants
+
+/** Check a power plant site. Plants sit on a foundation like any building. */
+export function planPlant(m: MapLayers, kind: PlantKind, x: number, y: number, year: number, sandbox: boolean): BuildingPlan {
+  const spec = BALANCE.power.plants[kind];
+  const plan = planBuilding(m, x, y, spec.size, 0);
+  plan.cost = spec.cost + plan.clearTrees.length * BALANCE.costs.bulldoze.tree;
+  if (!sandbox && year < spec.unlockYear) {
+    plan.ok = false;
+    plan.reason = `${spec.name} technology arrives in ${spec.unlockYear}.`;
+  }
+  if (plan.ok && spec.needsWater) {
+    // Must touch water along one side of the footprint.
+    let touches = false;
+    for (let k = -1; k <= spec.size && !touches; k++) {
+      for (const [tx, ty] of [[x + k, y - 1], [x + k, y + spec.size], [x - 1, y + k], [x + spec.size, y + k]]) {
+        if (inBounds(m.n, tx, ty) && isWaterTile(m, tx, ty)) { touches = true; break; }
+      }
+    }
+    if (!touches) { plan.ok = false; plan.reason = 'A hydroelectric dam must be built right next to water.'; }
+  }
+  return plan;
 }

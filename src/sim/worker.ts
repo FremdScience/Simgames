@@ -25,7 +25,7 @@ function post(msg: FromWorker, transfer: Transferable[] = []): void {
 }
 
 function deltaTransfers(d: WorldDelta): Transferable[] {
-  return [d.cornerIdx.buffer, d.cornerVal.buffer, d.tileIdx.buffer, d.trees.buffer, d.transport.buffer, d.zones.buffer, d.bldg.buffer];
+  return [d.cornerIdx.buffer, d.cornerVal.buffer, d.tileIdx.buffer, d.trees.buffer, d.transport.buffer, d.zones.buffer, d.power.buffer, d.bldg.buffer];
 }
 
 function flush(forceStats = false): void {
@@ -35,8 +35,11 @@ function flush(forceStats = false): void {
   const messages = engine.takeMessages();
   if (messages.length) post({ type: 'messages', messages });
   for (const year of engine.takeYearStarts()) post({ type: 'yearStart', year });
+  for (const event of engine.takeEvents()) post({ type: 'event', event });
   const stats = engine.stats(speed);
-  const key = `${stats.phase}|${stats.day}|${stats.funds}|${stats.population}|${stats.speed}|${stats.canUndo}|${stats.autosaveYears}`;
+  const b = stats.budget;
+  const key = `${stats.phase}|${stats.day}|${stats.funds}|${stats.population}|${stats.speed}|${stats.canUndo}|${stats.autosaveYears}`
+    + `|${b.tax.res},${b.tax.com},${b.tax.ind},${b.funding.roads},${b.funding.power}|${stats.loans.length}|${stats.pendingReward}`;
   if (forceStats || key !== lastStatsKey) {
     lastStatsKey = key;
     post({ type: 'stats', stats });
@@ -51,7 +54,7 @@ function start(e: Engine, loaded: boolean): void {
   const world = e.worldInit();
   post(
     { type: 'ready', world, stats: e.stats(speed) },
-    [world.heights.buffer, world.trees.buffer, world.transport.buffer, world.zones.buffer, world.bldg.buffer],
+    [world.heights.buffer, world.trees.buffer, world.transport.buffer, world.zones.buffer, world.power.buffer, world.bldg.buffer],
   );
   flush(true);
 }
@@ -81,6 +84,10 @@ ctx.onmessage = (ev: MessageEvent<ToWorker>) => {
         speed = msg.speed;
         flush(true);
         break;
+      case 'query': {
+        post({ type: 'queryResult', reqId: msg.reqId, result: engine ? engine.query(msg.x, msg.y) : null });
+        break;
+      }
       case 'snapshot': {
         if (!engine) return;
         const save = serializeState(engine.syncState(), engine.stats(speed).population);

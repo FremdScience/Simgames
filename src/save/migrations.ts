@@ -6,14 +6,60 @@
  *      loads every fixture, so old saves keep working forever).
  */
 
-export const SAVE_VERSION = 1;
+import { BALANCE } from '../config/balance';
+import { decodeTA, encodeTA } from './codec';
+
+export const SAVE_VERSION = 2;
 
 export type Migration = (save: any) => any;
 
 /** MIGRATIONS[v] upgrades a version-v save to version v+1. */
 export const MIGRATIONS: Record<number, Migration> = {
-  // Example for the future:
-  // 1: (save) => { save.state.water = ...; return save; },
+  /**
+   * v1 (Phase 1A) -> v2 (Phase 1B): adds power lines, land value, pollution, budget,
+   * loans, approval, demand, stats and goal tracking. Phase 1A sample buildings become
+   * finished zoned buildings, so their tiles get the matching zone.
+   */
+  1: (save) => {
+    const s = save.state;
+    const n: number = s.n;
+    const zones = decodeTA(s.zones) as Uint8Array;
+    const kindCode: Record<string, number> = { res: 1, com: 2, ind: 3 };
+    for (const b of s.buildings as any[]) {
+      const cap = (BALANCE.zones.capacity as any)[b.zone]?.[b.density] ?? 0;
+      b.stage = BALANCE.zones.constructionStages;
+      b.stageDay = b.builtDay ?? 0;
+      b.capacity = Math.round(cap * b.size * b.size);
+      b.occupancy = 0.5;
+      b.abandoned = false;
+      b.emptyMonths = 0;
+      b.powered = false;
+      const code = (kindCode[b.zone] ?? 0) * 4 + b.density;
+      if (kindCode[b.zone]) {
+        for (let dy = 0; dy < b.size; dy++) for (let dx = 0; dx < b.size; dx++) zones[(b.y + dy) * n + b.x + dx] = code;
+      }
+    }
+    s.zones = encodeTA(zones);
+    s.power = encodeTA(new Uint8Array(n * n));
+    s.landValue = encodeTA(new Uint8Array(n * n));
+    s.pollution = encodeTA(new Uint8Array(n * n));
+    const t = BALANCE.taxes.default;
+    s.budget = { tax: { res: t, com: t, ind: t }, funding: { roads: 100, power: 100 } };
+    s.loans = [];
+    s.nextLoanId = 1;
+    s.approval = BALANCE.approval.start;
+    s.demand = { res: 0.5, com: 0.1, ind: 0.45 };
+    s.stats = { population: 0, comJobs: 0, indJobs: 0, workforce: 0, unemployment: 0, powerSupply: 0, powerDemand: 0, unpowered: 0, avgLandValue: 0, avgPollution: 0 };
+    s.goal = {
+      milestones: 0, approvalMonths: 0, bankruptMonths: 0, lowApprovalMonths: 0, keepPlaying: false, canLoseAfterWin: false,
+      wonDay: null, lostReason: null, healthyStreak: 0, pendingReward: null, boostMonths: 0, emergencyLoanDay: null,
+    };
+    const empty = { resTax: 0, comTax: 0, indTax: 0, roads: 0, power: 0, loans: 0, construction: 0 };
+    s.report = { ...empty };
+    s.lastReport = { ...empty };
+    s.tipsShown = 0;
+    return save;
+  },
 };
 
 export class SaveVersionError extends Error {}
