@@ -10,7 +10,7 @@ function opaque(px: Uint8ClampedArray): number {
 
 describe('sprite foundry', () => {
   it('renders every ground sprite type with content', () => {
-    for (const key of ['t|0|grass|0', 't|5|rock|1', 't|9|sand|2', 'r|10|-1', 'r|5|1', 'r|15|-1', 'f|6', 'tr|3|0|1', 'tr|4|1|2']) {
+    for (const key of ['t|0|grass|0', 't|5|rock|1', 't|9|sand|2', 'r|10|0', 'r|5|3', 'r|15|9', 'f|6', 'tr|3|0|1', 'tr|4|1|2']) {
       const [img] = runJob(key, 1);
       expect(img.w).toBeGreaterThan(0);
       expect(opaque(img.pixels)).toBeGreaterThan(50);

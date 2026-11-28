@@ -457,8 +457,9 @@ export class Game {
     if (t.id === 'powerLine') {
       if (d && d.kind === 'powerLine') {
         const plan = planPowerLine(m, d.x0, d.y0, d.x1, d.y1);
-        for (const pt of plan.tiles) tile(pt.x, pt.y, pt.ok ? 0xffe050 : bad);
-        info(plan.ok ? `$${plan.cost.toLocaleString()}` : plan.reason ?? "Can't build here", !plan.ok);
+        for (const pt of plan.tiles) tile(pt.x, pt.y, !pt.ok ? bad : pt.carries ? 0x9fe6a0 : 0xffe050, pt.carries ? 0.18 : 0.35);
+        const through = plan.tiles.some((pt) => pt.carries);
+        info(plan.ok ? `$${plan.cost.toLocaleString()}${through ? ' (zones and buildings carry power by themselves)' : ''}` : plan.reason ?? "Can't build here", !plan.ok);
       } else {
         tile(p.x, p.y, 0xffe050, 0.25);
         info(`Power line $${BALANCE.costs.powerLine}/tile, drag to build`);

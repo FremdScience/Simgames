@@ -5,7 +5,7 @@
 import { BALANCE } from '../config/balance';
 import { dirFromView, DIR_DX, DIR_DY, viewToTile } from '../shared/geom';
 import { hash2 } from '../shared/rng';
-import { type MapLayers, isWaterTile, tileCorners, tileRoadSlope } from '../shared/terrain';
+import { type MapLayers, isWaterTile, tileCorners } from '../shared/terrain';
 import type { Rotation } from '../shared/types';
 import type { TerrainMat } from './foundry/ground';
 
@@ -69,19 +69,13 @@ export function viewSlope(m: MapLayers, x: number, y: number, r: Rotation): { bi
 /** Road connection mask in view space. Ramps only connect along their slope axis. */
 export function roadViewMask(m: MapLayers, x: number, y: number, r: Rotation): number {
   const n = m.n;
-  const slope = tileRoadSlope(tileCorners(m, x, y));
   let mask = 0;
   for (let vd = 0; vd < 4; vd++) {
     const d = dirFromView(vd, r);
     const nx = x + DIR_DX[d], ny = y + DIR_DY[d];
     if (nx < 0 || ny < 0 || nx >= n || ny >= n) continue;
-    if (m.transport[ny * n + nx] === 0) continue;
-    // Direction axis in world: d 1/3 are along x (axis 1), d 0/2 along y (axis 2).
-    const axis = d === 1 || d === 3 ? 1 : 2;
-    if (slope > 0 && slope !== axis) continue;
-    const nslope = tileRoadSlope(tileCorners(m, nx, ny));
-    if (nslope > 0 && nslope !== axis) continue;
-    mask |= 1 << vd;
+    // Neighboring tiles share an edge, so their road surfaces always meet.
+    if (m.transport[ny * n + nx] !== 0) mask |= 1 << vd;
   }
   return mask;
 }

@@ -17,6 +17,8 @@ export interface PlanTile {
   ok: boolean;
   /** Already has this structure: costs nothing. */
   existing?: boolean;
+  /** Power line plans: this tile already carries power (zone or building), so no line is placed. */
+  carries?: boolean;
 }
 
 export interface RoadPlan {
@@ -92,8 +94,7 @@ export function planRoad(m: MapLayers, x0: number, y0: number, x1: number, y1: n
     const slope = tileRoadSlope(hs);
 
     if (m.transport[ti] !== 0) {
-      // Existing road: fine if its slope allows the direction we're crossing it.
-      if (!slopeSupportsAxis(slope, p.axis)) { fail("Can't make an intersection on a slope."); continue; }
+      // Existing road: roads join on any slope.
       tiles.push({ x: p.x, y: p.y, ok: true, existing: true });
       planned.add(ti);
       continue;
@@ -106,14 +107,10 @@ export function planRoad(m: MapLayers, x0: number, y0: number, x1: number, y1: n
     }
 
     if (!slopeSupportsAxis(slope, axis)) {
-      const snapshot = new Map(hv.changes);
+      // Level it into a tidy ramp when that only moves a little nearby ground; otherwise the
+      // road simply follows the hillside (the terrain is never steeper than one level per tile).
       const g = gradeTile(m, hv, ci, axis, lockedTile);
-      if (g < 0) {
-        hv.changes = snapshot;
-        fail('Slope is too steep to grade here.');
-        continue;
-      }
-      gradeSteps += g;
+      if (g > 0) gradeSteps += g;
     }
     if (m.trees[ti] > 0) clearTrees.push(ti);
     planned.add(ti);
@@ -130,13 +127,19 @@ export function planRoad(m: MapLayers, x0: number, y0: number, x1: number, y1: n
  * Adjust a tile's corners so a road along `axis` fits. Returns the number of
  * height steps moved, or -1 if impossible without disturbing locked corners.
  */
+/** Most height steps a road may move to level one tile; beyond this it follows the slope instead. */
+const MAX_GRADE_STEPS = 6;
+
 function gradeTile(
   m: MapLayers, hv: HeightOverlay, ci: [number, number, number, number], axis: RoadAxis,
   lockedTile: (ti: number) => boolean,
 ): number {
   const isLocked = (c: number) => cornerLockedBy(m, c, lockedTile);
   const groups: number[][] = axis === 1 ? [[0, 3], [1, 2]] : axis === 2 ? [[0, 1], [3, 2]] : [[0, 1, 2, 3]];
-  const targetsByGroup: number[] = [];
+  // Each group of corners must end up level. A group touching a locked corner is pinned to it;
+  // a free group may take a nearby height. Try the combinations closest to the ground first.
+  const options: number[][] = [];
+  const avgs: number[] = [];
   for (const g of groups) {
     let fixed: number | undefined;
     let sum = 0;
@@ -148,23 +151,29 @@ function gradeTile(
         fixed = h;
       }
     }
-    targetsByGroup.push(fixed ?? Math.round(sum / g.length));
+    const avg = sum / g.length;
+    avgs.push(avg);
+    if (fixed !== undefined) options.push([fixed]);
+    else {
+      const base = Math.round(avg);
+      options.push([base, base + 1, base - 1].filter((v) => v >= m.waterLevel && v <= BALANCE.map.maxHeight));
+    }
   }
-  if (targetsByGroup.length === 2 && Math.abs(targetsByGroup[0] - targetsByGroup[1]) > 1) {
-    // Pull the free group toward the other.
-    const fixed0 = groups[0].some((k) => isLocked(ci[k]));
-    const fixed1 = groups[1].some((k) => isLocked(ci[k]));
-    if (fixed0 && fixed1) return -1;
-    if (fixed0) targetsByGroup[1] = targetsByGroup[0] + Math.sign(targetsByGroup[1] - targetsByGroup[0]);
-    else targetsByGroup[0] = targetsByGroup[1] + Math.sign(targetsByGroup[0] - targetsByGroup[1]);
+  const combos: number[][] = [];
+  if (groups.length === 1) for (const a of options[0]) combos.push([a]);
+  else for (const a of options[0]) for (const b of options[1]) if (Math.abs(a - b) <= 1) combos.push([a, b]);
+  const est = (c: number[]) => c.reduce((acc, v, i) => acc + Math.abs(v - avgs[i]) * groups[i].length, 0);
+  combos.sort((a, b) => est(a) - est(b));
+  for (const combo of combos) {
+    const snapshot = new Map(hv.changes);
+    const targets = new Map<number, number>();
+    groups.forEach((g, gi) => g.forEach((k) => targets.set(ci[k], combo[gi])));
+    const r = propagateTargets(m.n, BALANCE.map.maxHeight, hv, targets, isLocked);
+    // Keep earthworks local, and never grade a tile down into the sea.
+    if (r.ok && r.totalDelta <= MAX_GRADE_STEPS && ci.every((c) => hv.get(c) >= m.waterLevel)) return r.totalDelta;
+    hv.changes = snapshot;
   }
-  const targets = new Map<number, number>();
-  groups.forEach((g, gi) => g.forEach((k) => targets.set(ci[k], targetsByGroup[gi])));
-  const r = propagateTargets(m.n, BALANCE.map.maxHeight, hv, targets, isLocked);
-  if (!r.ok) return -1;
-  // Never grade a tile down into the sea.
-  for (const c of ci) if (hv.get(c) < m.waterLevel) return -1;
-  return r.totalDelta;
+  return -1;
 }
 
 export interface BulldozePlan {
@@ -320,7 +329,8 @@ export function planPowerLine(m: MapLayers, x0: number, y0: number, x1: number, 
     const ti = p.y * n + p.x;
     const fail = (why: string) => { tiles.push({ x: p.x, y: p.y, ok: false }); ok = false; reason ??= why; };
     if (m.power[ti]) { tiles.push({ x: p.x, y: p.y, ok: true, existing: true }); continue; }
-    if (m.bldg[ti]) { fail('A building is in the way.'); continue; }
+    // Zoned land and buildings already conduct power: the line passes through them untouched and free.
+    if (m.bldg[ti] || m.zones[ti]) { tiles.push({ x: p.x, y: p.y, ok: true, existing: true, carries: true }); continue; }
     if (m.transport[ti]) {
       const ra = networkAxis(m.transport, n, p.x, p.y);
       if (p.axis === 3 || ra === 3 || ra === p.axis || (ra === 0 && path.length > 1)) { fail('Power lines can only cross roads at right angles.'); continue; }

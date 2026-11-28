@@ -385,7 +385,6 @@ export class Engine implements SimCtx {
       if (t.existing) continue;
       const ti = t.y * s.n + t.x;
       this.setPower(txn, ti, 1);
-      if (s.zones[ti]) this.setZone(txn, ti, 0);
       built++;
     }
     if (!built) return { ok: true, cost: 0 };

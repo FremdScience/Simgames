@@ -9,7 +9,8 @@ import { SAVE_VERSION } from './migrations';
 
 export { encodeTA, decodeTA, bytesToBase64, base64ToBytes, type EncodedArray } from './codec';
 
-export const GAME_VERSION = '0.2.0';
+export { GAME_VERSION } from '../version';
+import { GAME_VERSION } from '../version';
 
 export interface SaveMeta {
   cityName: string;

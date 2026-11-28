@@ -22,7 +22,7 @@ import { variantIndex } from './foundry/buildings';
 import { TREE_VARIANTS } from './foundry/trees';
 import type { SpriteStore } from './spriteStore';
 import {
-  isHalfWater, roadRampDir, roadViewMask, terrainMatFor, terrainVariant, viewLowMask, viewSlope,
+  isHalfWater, roadViewMask, terrainMatFor, terrainVariant, viewLowMask, viewSlope,
   waterDepth, waterNoFoamMask,
 } from './tileStyle';
 
@@ -202,7 +202,7 @@ export class WorldRenderer {
     } else {
       out.push({ kind: 'terrain', key: `t|${bits}|${terrainMatFor(m, x, y)}|${terrainVariant(x, y)}` });
       const ti = y * m.n + x;
-      if (m.transport[ti]) out.push({ kind: 'decal', key: `r|${roadViewMask(m, x, y, r)}|${roadRampDir(m, x, y, r)}` });
+      if (m.transport[ti]) out.push({ kind: 'decal', key: `r|${roadViewMask(m, x, y, r)}|${bits}` });
       else if (m.zones[ti] && !m.bldg[ti]) out.push({ kind: 'decal', key: `z|${m.zones[ti]}|${bits}` });
     }
     return out;
@@ -259,7 +259,13 @@ export class WorldRenderer {
       const nx = x + DIR_DX[d], ny = y + DIR_DY[d];
       if (nx < 0 || ny < 0 || nx >= n || ny >= n) continue;
       const nt = ny * n + nx;
-      if (m.power[nt] || (m.bldg[nt] && m.buildings.get(m.bldg[nt])?.plant)) mask |= 1 << vd;
+      if (m.power[nt] || (m.bldg[nt] && m.buildings.get(m.bldg[nt])?.plant)) { mask |= 1 << vd; continue; }
+      // Feed into zoned land or a building when the line runs straight into it.
+      if (m.zones[nt] || m.bldg[nt]) {
+        const od = dirFromView((vd + 2) & 3, this.rotation);
+        const ox = x + DIR_DX[od], oy = y + DIR_DY[od];
+        if (ox >= 0 && oy >= 0 && ox < n && oy < n && m.power[oy * n + ox]) mask |= 1 << vd;
+      }
     }
     const { bits } = viewSlope(m, x, y, this.rotation);
     const key = `pl|${mask}|${bits}|${m.transport[ti] ? 1 : 0}`;

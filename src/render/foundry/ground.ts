@@ -184,9 +184,9 @@ const LINE_W: RGB = [236, 236, 230];
 
 /**
  * Road decal. mask bits are view directions: 0:(v-1) 1:(u+1) 2:(v+1) 3:(u-1).
- * rampDir: -1 flat, otherwise the view direction that rises one level.
+ * bits: view slope bits (T,R,B,L raised one level), so roads can follow any slope.
  */
-export function renderRoadTile(mask: number, rampDir: number, res: number): SpriteImage {
+export function renderRoadTile(mask: number, bits: number, res: number): SpriteImage {
   const buf = newGroundBuffer(res);
   const A0 = 0.22, A1 = 0.78; // asphalt band
   const S0 = 0.1, S1 = 0.9; // sidewalk band
@@ -230,15 +230,10 @@ export function renderRoadTile(mask: number, rampDir: number, res: number): Spri
     }
     out.a = 0;
   };
-  const z = [0, 0, 0, 0];
-  if (rampDir >= 0) {
-    // Raised corners on the uphill edge (corner order: T, R, B, L).
-    const edges = [[0, 1], [1, 2], [2, 3], [3, 0]][rampDir];
-    z[edges[0]] = STEP_Z;
-    z[edges[1]] = STEP_Z;
+  const z = cornerZ(bits);
+  for (const tri of tileTris(z)) {
+    drawFace(buf, { pts: tri.pts, st: tri.st, material, info: { side: 'ground', len: 1, height: 0, seed: 0 }, expand: 1, shade: tileShade(z, tri.pts) });
   }
-  const pts: Vec3[] = [[0, 0, z[0]], [1, 0, z[1]], [1, 1, z[2]], [0, 1, z[3]]];
-  drawFace(buf, { pts, st: [[0, 0], [1, 0], [1, 1], [0, 1]], material, info: { side: 'ground', len: 1, height: 0, seed: 0 }, expand: 1 });
   return finish(buf);
 }
 

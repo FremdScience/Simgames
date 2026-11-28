@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { latestSlot, type SlotInfo } from '../../save/slots';
+import { GAME_VERSION, PHASE } from '../../version';
 import { launchFromBytes, launchFromSlot, pickFile } from '../host';
 import { dialog, screen } from '../state';
 
@@ -26,7 +27,7 @@ export function MainMenu() {
           <button class="btn" onClick={() => (dialog.value = 'settings')}>Settings</button>
           <button class="btn" onClick={() => (dialog.value = 'help')}>Controls</button>
         </div>
-        <p class="muted" style={{ marginTop: 18, fontSize: 12 }}>Phase 1A preview · all art is generated in code</p>
+        <p class="muted" style={{ marginTop: 18, fontSize: 12 }}>{PHASE} · v{GAME_VERSION} · all art is generated in code</p>
       </div>
     </div>
   );

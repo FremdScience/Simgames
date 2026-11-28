@@ -34,8 +34,11 @@ browser), this log records what SimBuilder does and why.
 
 - Dragging builds an L-shaped path (longer axis first). The whole drag is built only if every tile is valid; the
   preview shows exactly which tiles fail and why.
-- Roads auto-grade a slope into a ramp along the road when that's possible without moving land under existing
-  roads/buildings (extra cost per height step). Ramps connect only along their slope; intersections must be flat.
+- Roads follow any slope (the terrain is never steeper than one level per tile). Where it only moves a little
+  nearby ground (at most 6 height steps), a road levels its tile into a tidy ramp for a small extra cost; otherwise
+  it simply follows the hillside. Roads connect and form junctions on any slope. (Originally roads had to be flat or
+  straight ramps, but on steep hills leveling one tile cascaded down the whole slope into the next road, so most
+  roads in hilly towns were refused.)
 - Bridges/tunnels arrive with the Phase 3 transport work; until then roads cannot cross water.
 
 ## Buildings (Phase 1A preview)
@@ -78,6 +81,9 @@ browser), this log records what SimBuilder does and why.
   ground still needs a power line.
 - **Hydro dams are 1×1** and must touch water (as in the classics); larger dams didn't fit natural shorelines.
 - Zoned land conducts power even before it's developed (classic behavior).
+- **Power lines pass through zoned land and buildings** without de-zoning or demolishing anything (those tiles are
+  skipped and free, since they already carry power). The classic games de-zoned tiles under a new line, which only
+  punished the player.
 - **Growth** visits each zoned tile twice a month. A new building needs road access, power and positive demand;
   bigger footprints are likelier with high demand and land value. Construction takes 3 stages of 25 days.
   Occupancy follows demand and desirability; buildings empty for 6 months are abandoned and may be reoccupied when

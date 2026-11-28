@@ -9,7 +9,7 @@ import type { MapLayers } from '../src/shared/terrain';
 import { isWaterTile } from '../src/shared/terrain';
 import { renderTerrainTile, renderWaterTile, renderRoadTile } from '../src/render/foundry/ground';
 import { renderTreeTile } from '../src/render/foundry/trees';
-import { terrainMatFor, terrainVariant, viewSlope, backToFront, viewLowMask, isHalfWater, waterNoFoamMask, roadViewMask, roadRampDir } from '../src/render/tileStyle';
+import { terrainMatFor, terrainVariant, viewSlope, backToFront, viewLowMask, isHalfWater, waterNoFoamMask, roadViewMask } from '../src/render/tileStyle';
 import { isoX, isoY } from '../src/shared/geom';
 import type { Rotation } from '../src/shared/types';
 import { planRoad } from '../src/shared/plans';
@@ -60,7 +60,7 @@ it.runIf(run)('terrain scene preview', () => {
       const bx = ox + isoX(u, v) * res, by = oy + isoY(u, v, min) * res;
       cv.draw(img, bx - img.ox, by - img.oy);
       if (m.transport[y * n + x]) {
-        const ri = road(`${roadViewMask(m, x, y, r)}|${roadRampDir(m, x, y, r)}`);
+        const ri = road(`${roadViewMask(m, x, y, r)}|${bits}`);
         cv.draw(ri, bx - ri.ox, by - ri.oy);
       } else if (m.trees[y * n + x]) {
         const ti = tree(`${m.trees[y * n + x]}|${(x * 7 + y * 3) % 3}|${(x + y) % 4}`);

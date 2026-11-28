@@ -49,6 +49,21 @@ describe('zoning and power', () => {
     expect(r.powered[2 * n + 2]).toBe(0); // open land stays unpowered
   });
 
+  it('power lines pass through zoned land without de-zoning it', () => {
+    const e = Engine.newGame(params({ size: 32, terrain: flat }));
+    e.apply({ type: 'foundCity' });
+    e.apply({ type: 'zone', x0: 10, y0: 10, x1: 14, y1: 14, zone: 'com', density: 2 });
+    const n = e.state.n;
+    const before = e.state.zones.slice();
+    const f = e.state.funds;
+    expect(e.apply({ type: 'powerLine', x0: 5, y0: 12, x1: 20, y1: 12 }).ok).toBe(true);
+    expect(Buffer.from(e.state.zones).equals(Buffer.from(before))).toBe(true);
+    expect(e.state.power[12 * n + 12]).toBe(0); // skipped: the zone carries power itself
+    expect(e.state.power[12 * n + 7]).toBe(1);
+    expect(e.state.power[12 * n + 18]).toBe(1);
+    expect(f - e.state.funds).toBe(11 * BALANCE.costs.powerLine); // only the 11 open tiles are paid for
+  });
+
   it('plants are locked by year unless sandbox', () => {
     const e = Engine.newGame(params({ size: 64, terrain: flat, startYear: 1900 }));
     e.apply({ type: 'foundCity' });
