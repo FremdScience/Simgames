@@ -1,0 +1,593 @@
+/**
+ * Game controller: owns the Pixi app, the simulation client, the world renderer,
+ * input handling, tools and saving. The Preact UI talks to the active Game.
+ */
+import { Application, Graphics } from 'pixi.js';
+import { BALANCE, type SpeedName } from '../config/balance';
+import type { Command, HudStats, WorldInit } from '../shared/protocol';
+import { cornerToView, isoX, isoY, tileToView } from '../shared/geom';
+import { planBuilding, planBulldoze, planRoad } from '../shared/plans';
+import { cornerIndex, isWaterTile, tileCorners } from '../shared/terrain';
+import type { NewGameParams, Rotation } from '../shared/types';
+import { Camera } from '../render/camera';
+import { CityView } from '../render/cityView';
+import { type Pick, pickTile } from '../render/picking';
+import { SpriteStore } from '../render/spriteStore';
+import { renderMinimap } from '../render/thumbnail';
+import { WorldRenderer } from '../render/world';
+import { encodeSaveFile, saveFileName } from '../save/format';
+import type { SaveFile } from '../save/serialize';
+import { nextAutosaveSlot, writeSlot } from '../save/slots';
+import {
+  cursorInfo, flyout, fps, loadingText, messages, rotationSig, screen, settings, stats, toast, tool, zoomLevel,
+} from '../ui/state';
+import { qualityRes } from './settings';
+import { SimClient } from './simClient';
+
+export type StartSpec = { type: 'new'; params: NewGameParams } | { type: 'load'; save: SaveFile };
+
+type Drag =
+  | { kind: 'pan'; sx: number; sy: number }
+  | { kind: 'road'; x0: number; y0: number; x1: number; y1: number }
+  | { kind: 'bulldoze'; x0: number; y0: number; x1: number; y1: number }
+  | { kind: 'brush'; stroke: number; level: number; last: number };
+
+const BRUSH_REPEAT_MS = 130;
+
+export class Game {
+  app = new Application();
+  camera = new Camera();
+  view: CityView | null = null;
+  world: WorldRenderer | null = null;
+  store: SpriteStore;
+  sim: SimClient;
+  private overlay = new Graphics();
+  private drag: Drag | null = null;
+  private keys = new Set<string>();
+  private hover: Pick | null = null;
+  private mouse = { x: 0, y: 0, inside: false };
+  private strokeCounter = 1;
+  private elapsed = 0;
+  private frames = 0;
+  private fpsTimer = 0;
+  private destroyed = false;
+  private lastStats: HudStats | null = null;
+  private previewDirty = true;
+  private cleanup: (() => void)[] = [];
+
+  private constructor(private host: HTMLElement) {
+    const q = qualityRes(settings.value.quality);
+    this.store = new SpriteStore(q.obj);
+    this.sim = new SimClient({
+      ready: (w, s) => this.onReady(w, s),
+      delta: (d) => {
+        if (!this.view || !this.world) return;
+        const ch = this.view.applyDelta(d);
+        this.world.applyChanges(ch.tiles, ch.added, ch.removed);
+        this.previewDirty = true;
+      },
+      stats: (s) => { this.lastStats = s; stats.value = s; },
+      messages: (m) => {
+        messages.value = [...messages.value, ...m].slice(-50);
+        for (const msg of m) toast(msg.text, msg.kind === 'warning' ? 'warning' : msg.kind === 'success' ? 'success' : 'info', 5000);
+      },
+      yearStart: (year) => this.onYearStart(year),
+      error: (msg) => toast(`Simulation error: ${msg}`, 'error', 8000),
+    });
+  }
+
+  static async start(host: HTMLElement, spec: StartSpec): Promise<Game> {
+    const g = new Game(host);
+    loadingText.value = 'Starting renderer…';
+    await g.app.init({
+      resizeTo: host,
+      background: '#151a22',
+      antialias: false,
+      resolution: Math.min(2, window.devicePixelRatio || 1),
+      autoDensity: true,
+      preference: 'webgl',
+    });
+    host.appendChild(g.app.canvas);
+    g.bindInput();
+    loadingText.value = spec.type === 'new' ? 'Generating terrain…' : 'Loading city…';
+    if (spec.type === 'new') g.sim.newGame(spec.params);
+    else g.sim.load(spec.save);
+    return g;
+  }
+
+  private onReady(w: WorldInit, s: HudStats): void {
+    this.lastStats = s;
+    stats.value = s;
+    messages.value = [];
+    this.view = new CityView(w);
+    this.world = new WorldRenderer(this.view, this.store);
+    this.world.maxGroundRes = qualityRes(settings.value.quality).groundMax;
+    const dpr = this.app.renderer.resolution;
+    this.camera.zoom = this.camera.targetZoom = 0.5;
+    this.world.groundRes = Math.min(this.world.maxGroundRes, 0.5 * dpr >= 1 ? 1 : 0.5);
+    loadingText.value = 'Drawing the world…';
+    this.world.build(this.camera.rotation);
+    this.world.overlay.addChild(this.overlay);
+    this.app.stage.addChild(this.world.root);
+    const n = w.n;
+    this.centerOn(n / 2, n / 2);
+    this.app.ticker.add((t) => this.frame(t.deltaMS));
+    // Show the game once the first wave of sprites is ready (or after a short timeout).
+    const t0 = performance.now();
+    const waitArt = () => {
+      if (this.destroyed) return;
+      const pending = this.store.pendingCount;
+      if (pending === 0 || performance.now() - t0 > 6000) {
+        screen.value = 'game';
+        return;
+      }
+      loadingText.value = `Painting the city… (${pending} sprites to go)`;
+      setTimeout(waitArt, 100);
+    };
+    waitArt();
+  }
+
+  // ------------------------------------------------------------------ frame
+
+  private frame(dt: number): void {
+    if (!this.world || !this.view) return;
+    this.elapsed += dt;
+    const cam = this.camera;
+    cam.width = this.app.screen.width;
+    cam.height = this.app.screen.height;
+    // Keyboard / edge panning.
+    const sp = (dt / 1000) * 900;
+    let px = 0, py = 0;
+    if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) px += sp;
+    if (this.keys.has('ArrowRight') || this.keys.has('KeyD')) px -= sp;
+    if (this.keys.has('ArrowUp') || this.keys.has('KeyW')) py += sp;
+    if (this.keys.has('ArrowDown') || this.keys.has('KeyS')) py -= sp;
+    if (settings.value.edgeScroll && this.mouse.inside && !this.drag) {
+      const m = 12;
+      if (this.mouse.x < m) px += sp;
+      if (this.mouse.x > cam.width - m) px -= sp;
+      if (this.mouse.y < m) py += sp;
+      if (this.mouse.y > cam.height - m) py -= sp;
+    }
+    if (px || py) { cam.pan(px, py); this.previewDirty = true; }
+    if (cam.update(dt)) this.previewDirty = true;
+    this.clampCamera();
+    const root = this.world.root;
+    root.scale.set(cam.zoom);
+    root.position.set(cam.width / 2 - cam.x * cam.zoom, cam.height / 2 - cam.y * cam.zoom);
+    const [x0, y0] = cam.screenToWorld(0, 0);
+    const [x1, y1] = cam.screenToWorld(cam.width, cam.height);
+    this.world.cull(x0 - 64, y0 - 64, x1 + 64, y1 + 64);
+    this.world.setZoomForTextures(cam.zoom, this.app.renderer.resolution);
+    this.world.tick();
+    zoomLevel.value = Math.round(cam.zoom * 100) / 100;
+    // Brush tools repeat while the mouse is held.
+    if (this.drag?.kind === 'brush' && this.elapsed - this.drag.last > BRUSH_REPEAT_MS) {
+      this.drag.last = this.elapsed;
+      this.applyBrush(this.drag);
+    }
+    if (this.previewDirty) {
+      this.previewDirty = false;
+      this.updateHover();
+      this.drawPreview();
+    }
+    this.store.flush(Math.floor(this.elapsed / 170));
+    this.frames++;
+    this.fpsTimer += dt;
+    if (this.fpsTimer > 1000) {
+      fps.value = Math.round((this.frames * 1000) / this.fpsTimer);
+      this.frames = 0;
+      this.fpsTimer = 0;
+    }
+  }
+
+  private clampCamera(): void {
+    if (!this.world) return;
+    const b = this.world.bounds();
+    this.camera.x = Math.max(b.x0, Math.min(b.x1, this.camera.x));
+    this.camera.y = Math.max(b.y0, Math.min(b.y1, this.camera.y));
+  }
+
+  centerOn(x: number, y: number): void {
+    if (!this.view || !this.world) return;
+    const n = this.view.n;
+    const tx = Math.max(0, Math.min(n - 1, Math.floor(x))), ty = Math.max(0, Math.min(n - 1, Math.floor(y)));
+    const [u, v] = tileToView(tx, ty, this.camera.rotation, n);
+    this.camera.x = isoX(u + 0.5, v + 0.5);
+    this.camera.y = isoY(u + 0.5, v + 0.5, this.world.heightAt(tx, ty));
+  }
+
+  // ------------------------------------------------------------------ input
+
+  private bindInput(): void {
+    const cv = this.app.canvas;
+    const on = <K extends keyof HTMLElementEventMap>(el: HTMLElement | Window, ev: K, fn: (e: HTMLElementEventMap[K]) => void, opts?: AddEventListenerOptions) => {
+      el.addEventListener(ev, fn as EventListener, opts);
+      this.cleanup.push(() => el.removeEventListener(ev, fn as EventListener, opts));
+    };
+    on(cv, 'contextmenu', (e) => e.preventDefault());
+    on(cv, 'pointerdown', (e) => this.onDown(e));
+    on(window, 'pointermove', (e) => this.onMove(e));
+    on(window, 'pointerup', (e) => this.onUp(e));
+    on(cv, 'pointerenter', () => { this.mouse.inside = true; });
+    on(cv, 'pointerleave', () => { this.mouse.inside = false; cursorInfo.value = null; this.hover = null; this.previewDirty = true; });
+    on(cv, 'wheel', (e) => {
+      e.preventDefault();
+      const r = cv.getBoundingClientRect();
+      const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015));
+      this.camera.zoomTo(this.camera.targetZoom * factor, { sx: e.clientX - r.left, sy: e.clientY - r.top });
+    }, { passive: false });
+    on(window, 'keydown', (e) => this.onKey(e, true));
+    on(window, 'keyup', (e) => this.onKey(e, false));
+    on(window, 'blur', () => this.keys.clear());
+  }
+
+  private local(e: PointerEvent): [number, number] {
+    const r = this.app.canvas.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  }
+
+  private pickAt(sx: number, sy: number): Pick | null {
+    if (!this.view) return null;
+    const [wx, wy] = this.camera.screenToWorld(sx, sy);
+    return pickTile(this.view, wx, wy, this.camera.rotation);
+  }
+
+  private onDown(e: PointerEvent): void {
+    if (!this.view) return;
+    if (flyout.value) flyout.value = null; // clicking the map closes toolbar menus
+    const [sx, sy] = this.local(e);
+    this.app.canvas.setPointerCapture?.(e.pointerId);
+    const t = tool.value.id;
+    if (e.button === 1 || e.button === 2 || (e.button === 0 && t === 'pan')) {
+      this.drag = { kind: 'pan', sx, sy };
+      return;
+    }
+    if (e.button !== 0) return;
+    const p = this.pickAt(sx, sy);
+    if (!p) return;
+    switch (t) {
+      case 'road':
+        this.drag = { kind: 'road', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+        break;
+      case 'bulldoze':
+        this.drag = { kind: 'bulldoze', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+        break;
+      case 'raise': case 'lower': case 'level': case 'water': case 'treesAdd': case 'treesRemove': {
+        const level = this.view.heights[cornerIndex(this.view.n, p.cx, p.cy)];
+        const d: Drag = { kind: 'brush', stroke: this.strokeCounter++, level, last: this.elapsed };
+        this.drag = d;
+        this.hover = p;
+        this.applyBrush(d);
+        break;
+      }
+      case 'plop': {
+        const pl = tool.value.plop;
+        this.command({ type: 'plop', zone: pl.zone, density: pl.density, x: p.x, y: p.y, size: pl.size });
+        break;
+      }
+      case 'query':
+        this.query(p);
+        break;
+    }
+    this.previewDirty = true;
+  }
+
+  private onMove(e: PointerEvent): void {
+    const [sx, sy] = this.local(e);
+    const dxs = sx - this.mouse.x, dys = sy - this.mouse.y;
+    this.mouse.x = sx;
+    this.mouse.y = sy;
+    if (this.drag?.kind === 'pan') {
+      this.camera.pan(dxs, dys);
+    }
+    this.previewDirty = true;
+  }
+
+  private onUp(e: PointerEvent): void {
+    const d = this.drag;
+    this.drag = null;
+    if (!d) return;
+    this.app.canvas.releasePointerCapture?.(e.pointerId);
+    if (d.kind === 'road') this.command({ type: 'road', x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 });
+    else if (d.kind === 'bulldoze') this.command({ type: 'bulldoze', x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 });
+    this.previewDirty = true;
+  }
+
+  private onKey(e: KeyboardEvent, down: boolean): void {
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
+    if (down) this.keys.add(e.code);
+    else { this.keys.delete(e.code); return; }
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); this.undo(); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    switch (e.code) {
+      case 'KeyQ': this.rotate(-1); break;
+      case 'KeyE': this.rotate(1); break;
+      case 'Equal': case 'NumpadAdd': this.camera.zoomStep(1); break;
+      case 'Minus': case 'NumpadSubtract': this.camera.zoomStep(-1); break;
+      case 'Escape': setTool('pan'); break;
+      case 'KeyB': setTool('bulldoze'); break;
+      case 'KeyR': setTool('road'); break;
+      case 'KeyI': setTool('query'); break;
+      case 'KeyT': setTool('treesAdd'); break;
+      case 'BracketLeft': tool.value = { ...tool.value, brush: Math.max(0, tool.value.brush - 1) }; this.previewDirty = true; break;
+      case 'BracketRight': tool.value = { ...tool.value, brush: Math.min(5, tool.value.brush + 1) }; this.previewDirty = true; break;
+      case 'Space': e.preventDefault(); this.togglePause(); break;
+      case 'Digit0': this.setSpeed('paused'); break;
+      case 'Digit1': this.setSpeed('slow'); break;
+      case 'Digit2': this.setSpeed('medium'); break;
+      case 'Digit3': this.setSpeed('fast'); break;
+      case 'Digit4': this.setSpeed('cheetah'); break;
+    }
+  }
+
+  // ------------------------------------------------------------------ tools
+
+  private applyBrush(d: Extract<Drag, { kind: 'brush' }>): void {
+    const p = this.hover;
+    if (!p) return;
+    const t = tool.value;
+    const radius = t.brush;
+    let cmd: Command | null = null;
+    switch (t.id) {
+      case 'raise': case 'lower': case 'water':
+        cmd = { type: 'terraform', op: t.id, cx: p.cx, cy: p.cy, radius, stroke: d.stroke };
+        break;
+      case 'level':
+        cmd = { type: 'terraform', op: 'level', cx: p.cx, cy: p.cy, radius, level: d.level, stroke: d.stroke };
+        break;
+      case 'treesAdd': case 'treesRemove':
+        cmd = { type: 'trees', op: t.id === 'treesAdd' ? 'add' : 'remove', x: p.x, y: p.y, radius, stroke: d.stroke };
+        break;
+    }
+    if (cmd) this.command(cmd, true);
+  }
+
+  async command(cmd: Command, quietOk = false): Promise<boolean> {
+    const r = await this.sim.send(cmd);
+    if (!r.ok && r.message) toast(r.message, 'error');
+    else if (r.ok && r.message && !quietOk) toast(r.message, 'info');
+    return r.ok;
+  }
+
+  undo(): void {
+    this.command({ type: 'undo' });
+  }
+
+  private query(p: Pick): void {
+    const m = this.view!;
+    const ti = p.y * m.n + p.x;
+    const parts = [`Tile ${p.x}, ${p.y}`, `Height ${Math.round(p.h)}`];
+    if (isWaterTile(m, p.x, p.y)) parts.push('Water');
+    if (m.transport[ti]) parts.push('Road');
+    if (m.trees[ti]) parts.push(`Trees (density ${m.trees[ti]})`);
+    const b = m.buildings.get(m.bldg[ti]);
+    if (b) parts.push(`Building: ${describeKind(b.kind)}, ${b.size}x${b.size}`);
+    toast(parts.join(' · '), 'info', 5000);
+  }
+
+  private updateHover(): void {
+    if (!this.mouse.inside && !this.drag) { this.hover = null; return; }
+    this.hover = this.pickAt(this.mouse.x, this.mouse.y);
+    const d = this.drag;
+    if (this.hover && d && (d.kind === 'road' || d.kind === 'bulldoze')) {
+      d.x1 = this.hover.x;
+      d.y1 = this.hover.y;
+    }
+  }
+
+  // --------------------------------------------------------------- previews
+
+  private tilePoly(x: number, y: number): number[] {
+    const m = this.view!;
+    const n = m.n;
+    const r = this.camera.rotation;
+    const c = tileCorners(m, x, y);
+    const wc: [number, number][] = [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]];
+    const pts: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const [cu, cv] = cornerToView(wc[i][0], wc[i][1], r, n);
+      pts.push(isoX(cu, cv), isoY(cu, cv, Math.max(c[i], m.waterLevel)));
+    }
+    return pts;
+  }
+
+  private drawPreview(): void {
+    const g = this.overlay;
+    g.clear();
+    cursorInfo.value = null;
+    const m = this.view;
+    const p = this.hover;
+    if (!m || !p) return;
+    const t = tool.value;
+    const good = 0x5ce07a, bad = 0xff5050;
+    const tile = (x: number, y: number, color: number, alpha = 0.35) => {
+      const pts = this.tilePoly(x, y);
+      g.poly(pts).fill({ color, alpha }).stroke({ color, width: 1.5 / this.camera.zoom, alpha: 0.9 });
+    };
+    const info = (text: string, isBad = false) => {
+      cursorInfo.value = { text, x: this.mouse.x, y: this.mouse.y, bad: isBad };
+    };
+    const d = this.drag;
+    if (t.id === 'road') {
+      if (d?.kind === 'road') {
+        const plan = planRoad(m, d.x0, d.y0, d.x1, d.y1);
+        for (const pt of plan.tiles) tile(pt.x, pt.y, pt.ok ? good : bad);
+        info(plan.ok ? `$${plan.cost.toLocaleString()}` : plan.reason ?? "Can't build here", !plan.ok);
+      } else {
+        tile(p.x, p.y, 0xffffff, 0.2);
+        info('Road $10/tile — drag to build');
+      }
+      return;
+    }
+    if (t.id === 'bulldoze') {
+      const x0 = d?.kind === 'bulldoze' ? d.x0 : p.x, y0 = d?.kind === 'bulldoze' ? d.y0 : p.y;
+      const x1 = d?.kind === 'bulldoze' ? d.x1 : p.x, y1 = d?.kind === 'bulldoze' ? d.y1 : p.y;
+      for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) tile(x, y, 0xff9040, 0.3);
+      const plan = planBulldoze(m, x0, y0, x1, y1, (id) => m.buildings.get(id)?.size ?? 1);
+      if (plan.ok) info(`Bulldoze $${plan.cost.toLocaleString()}`);
+      return;
+    }
+    if (t.id === 'plop') {
+      const pl = t.plop;
+      const plan = planBuilding(m, p.x, p.y, pl.size, BALANCE.costs.sampleBuildingPerTile);
+      for (const pt of plan.tiles) tile(pt.x, pt.y, pt.ok && plan.ok ? good : bad);
+      info(plan.ok ? `${describeKind(`${pl.zone}-${pl.density}`)} $${plan.cost.toLocaleString()}` : plan.reason ?? "Can't build here", !plan.ok);
+      return;
+    }
+    if (t.id === 'raise' || t.id === 'lower' || t.id === 'level' || t.id === 'water') {
+      const r = t.brush;
+      const n = m.n;
+      const color = t.id === 'raise' ? 0xffe070 : t.id === 'lower' ? 0x70b0ff : t.id === 'water' ? 0x40a0ff : 0xffffff;
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (dx * dx + dy * dy > r * r + r) continue;
+          const cx = p.cx + dx, cy = p.cy + dy;
+          if (cx < 0 || cy < 0 || cx > n || cy > n) continue;
+          const [cu, cv] = cornerToView(cx, cy, this.camera.rotation, n);
+          const h = Math.max(m.heights[cornerIndex(n, cx, cy)], m.waterLevel);
+          g.circle(isoX(cu, cv), isoY(cu, cv, h), 3 / this.camera.zoom).fill({ color, alpha: 0.95 });
+        }
+      }
+      const free = this.lastStats?.phase === 'terraform' || this.lastStats?.difficulty === 'sandbox';
+      if (!free && !d) info(`$${BALANCE.costs.terraformPerStep} per step`);
+      return;
+    }
+    if (t.id === 'treesAdd' || t.id === 'treesRemove') {
+      const r = t.brush;
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (dx * dx + dy * dy > r * r + r) continue;
+          const x = p.x + dx, y = p.y + dy;
+          if (x < 0 || y < 0 || x >= m.n || y >= m.n) continue;
+          tile(x, y, t.id === 'treesAdd' ? 0x60d060 : 0xd09060, 0.25);
+        }
+      }
+      return;
+    }
+    if (t.id === 'query') tile(p.x, p.y, 0xffffff, 0.25);
+  }
+
+  // -------------------------------------------------------------- controls
+
+  rotate(dir: number): void {
+    if (!this.world || !this.view) return;
+    const center = this.pickAt(this.camera.width / 2, this.camera.height / 2);
+    this.camera.rotation = ((this.camera.rotation + dir + 4) & 3) as Rotation;
+    rotationSig.value = this.camera.rotation;
+    this.world.build(this.camera.rotation);
+    if (center) this.centerOn(center.x, center.y);
+    this.previewDirty = true;
+  }
+
+  setSpeed(speed: SpeedName): void {
+    this.sim.setSpeed(speed);
+  }
+
+  private resumeSpeed: SpeedName = 'medium';
+  togglePause(): void {
+    const cur = this.lastStats?.speed ?? 'paused';
+    if (cur === 'paused') this.setSpeed(this.resumeSpeed);
+    else { this.resumeSpeed = cur; this.setSpeed('paused'); }
+  }
+
+  foundCity(): void {
+    this.command({ type: 'foundCity' }).then((ok) => {
+      if (ok && (tool.value.id === 'raise' || tool.value.id === 'lower' || tool.value.id === 'level' || tool.value.id === 'water')) setTool('road');
+    });
+  }
+
+  previewDirtyMark(): void {
+    this.previewDirty = true;
+  }
+
+  // ---------------------------------------------------------------- saving
+
+  async snapshot(): Promise<SaveFile> {
+    return this.sim.snapshot();
+  }
+
+  thumbnail(): string {
+    if (!this.view) return '';
+    return renderMinimap(this.view, 96).toDataURL('image/png');
+  }
+
+  async saveToSlot(id: string, name?: string): Promise<void> {
+    const save = await this.snapshot();
+    const bytes = await encodeSaveFile(save);
+    await writeSlot(id, name ?? `${save.meta.cityName}`, bytes, save.meta, this.thumbnail());
+  }
+
+  async saveToFile(): Promise<void> {
+    const save = await this.snapshot();
+    const bytes = await encodeSaveFile(save);
+    const blob = new Blob([bytes as BlobPart], { type: 'application/octet-stream' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = saveFileName(save.meta.cityName, save.meta.year);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+
+  private async onYearStart(year: number): Promise<void> {
+    const s = this.lastStats;
+    if (!s || s.autosaveYears <= 0) return;
+    if ((year - s.startYear) % s.autosaveYears !== 0) return;
+    try {
+      const slot = await nextAutosaveSlot();
+      await this.saveToSlot(slot, `Autosave: ${s.cityName}`);
+      toast(`Autosaved (${year})`, 'info', 2000);
+    } catch (err) {
+      toast(`Autosave failed: ${err instanceof Error ? err.message : err}`, 'error');
+    }
+  }
+
+  setAutosave(years: number): void {
+    this.sim.send({ type: 'setAutosave', years });
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    for (const f of this.cleanup) f();
+    this.sim.terminate();
+    this.store.destroy();
+    this.app.destroy({ removeView: true }, { children: true });
+    cursorInfo.value = null;
+    void this.host;
+  }
+}
+
+export function setTool(id: import('../ui/state').ToolId): void {
+  tool.value = { ...tool.value, id };
+  active?.previewDirtyMark();
+}
+
+export function describeKind(kind: string): string {
+  const [z, d] = kind.split('-');
+  const zone = z === 'res' ? 'Residential' : z === 'com' ? 'Commercial' : z === 'ind' ? 'Industrial' : 'Civic';
+  const dens = d === '1' ? 'Light' : d === '2' ? 'Medium' : 'Dense';
+  return `${dens} ${zone}`;
+}
+
+/** The currently running game (one at a time). */
+export let active: Game | null = null;
+
+export async function startGame(host: HTMLElement, spec: StartSpec): Promise<Game> {
+  if (active) active.destroy();
+  active = null;
+  screen.value = 'loading';
+  const g = await Game.start(host, spec);
+  active = g;
+  // Debug handle for the browser console and automated smoke tests.
+  (window as unknown as { __game: Game }).__game = g;
+  return g;
+}
+
+export function stopGame(): void {
+  if (active) active.destroy();
+  active = null;
+  stats.value = null;
+}
