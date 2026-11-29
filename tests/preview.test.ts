@@ -6,7 +6,7 @@ import { Canvas, upscale } from './png';
 import { generateTerrain } from '../src/sim/terrain/generate';
 import { BALANCE } from '../src/config/balance';
 import type { MapLayers } from '../src/shared/terrain';
-import { isWaterTile } from '../src/shared/terrain';
+import { blankLayers, isWaterTile } from '../src/shared/terrain';
 import { renderTerrainTile, renderWaterTile, renderRoadTile } from '../src/render/foundry/ground';
 import { renderTreeTile } from '../src/render/foundry/trees';
 import { terrainMatFor, terrainVariant, viewSlope, backToFront, viewLowMask, isHalfWater, waterNoFoamMask, roadViewMask } from '../src/render/tileStyle';
@@ -27,7 +27,7 @@ it.runIf(run)('terrain scene preview', () => {
   mkdirSync(DIR, { recursive: true });
   const n = 40;
   const t = generateTerrain(n, { mode: 'generated', seed: Number(process.env.SEED ?? 4), hills: 0.7, water: 0.45, trees: 0.6 });
-  const m: MapLayers = { n, waterLevel: BALANCE.map.waterLevel, heights: t.heights, trees: t.trees, transport: new Uint8Array(n * n), bldg: new Uint32Array(n * n), zones: new Uint8Array(n * n), power: new Uint8Array(n * n) };
+  const m: MapLayers = { n, waterLevel: BALANCE.map.waterLevel, heights: t.heights, trees: t.trees, ...blankLayers(n) };
   // Lay a couple of roads with grading.
   for (const [x0, y0, x1, y1] of [[2, 20, 37, 20], [18, 3, 18, 36], [5, 10, 30, 30]]) {
     const p = planRoad(m, x0, y0, x1, y1);

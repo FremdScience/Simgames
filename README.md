@@ -4,9 +4,10 @@ An original browser city-builder in the spirit of the late-90s classics: isometr
 smooth zoom, terraforming, roads, and (in later phases) zoning, utilities, services, traffic, disasters and more.
 Every sprite is generated in code by a tiny software 3D renderer — there are no image files.
 
-**Status: Phase 1B** (zoning and growth, power, budget, approval, goals, win/lose). See [Roadmap](#roadmap).
+**Status: Phase 3** (utilities and services, transportation and traffic, on top of zoning, power, budget and goals).
+See [Roadmap](#roadmap).
 
-![A test town built from Phase 1A sample buildings](docs/screenshots/phase1a-town.png)
+![A Phase 3 town: houses, shops, a police station, an avenue bridge and industry across the river](docs/screenshots/phase3-town.png)
 
 ## Play
 
@@ -44,6 +45,9 @@ On a free GitHub plan the repository must be public for Pages to work.
 | Mouse wheel, `+` / `-` | Zoom (25%–250%, smooth) |
 | `Q` / `E` | Rotate the map |
 | `R` road, `Z` zone, `P` power line, `B` bulldoze, `I` query, `T` plant trees, `Esc` pan tool | Tools |
+| `U` | Underground view (water pipes, subway tunnels, water coverage) |
+| `M` | Data maps on/off (pick one from the map button: crime, pollution, traffic, coverage…) |
+| `G` | Graphs window |
 | `[` / `]` | Brush size for landscape tools |
 | `Ctrl+Z` | Undo (up to 10 steps, refunds cost) |
 | `Space` | Pause / resume |
@@ -61,13 +65,24 @@ On a free GitHub plan the repository must be public for Pages to work.
 5. **Power**: build a plant (coal and hydro at first; gas, nuclear, wind, solar, microwave and fusion unlock over
    the years) and run **power lines** to your zones. Power passes through zones, buildings and lines, and across a
    road when both sides are developed. Unpowered buildings flash a lightning bolt.
-6. Watch the **RCI bars** (hover for the reasons), the **approval** rating and the **Budget** window (taxes per zone,
-   funding, loans). Click anything with the **query tool** to see what it needs.
+6. **Water**: medium and dense zones need water. Without it they only grow small houses. Build a pump (it needs
+   power and pumps twice as much beside a river or lake), then run **pipes** in the underground view (`U`). Pipes
+   water everything within 4 tiles. Dry buildings show a blue drop.
+7. **Garbage**: build a landfill (fills up in four visible stages) or an incinerator before trash piles up.
+8. **Services**: police, fire, clinics/hospitals, schools/high schools/colleges, libraries and museums each cover the
+   area around them (the placement preview shows the ring). Parks raise nearby land value. Services need power.
+9. **Transportation**: streets, roads, avenues and one-way roads (drag over an existing road to upgrade it); bridges
+   are built automatically when you drag straight across water. Highways are elevated and join roads through
+   **on-ramps**. Rail with stations, freight yards, subways with stations, and bus stops carry commuters. Industry
+   needs a **seaport** or **freight yard** to grow past ~2,500 jobs, and commerce needs an **airport** (and later an
+   international airport). Commuters really drive to jobs: the **traffic** data map shows congestion.
+10. Watch the **RCI bars** (hover for the reasons), the **approval** rating, the **Budget** window (taxes, department
+    funding, loans) and the **Graphs**. Click anything with the **query tool** to see what it needs and why.
 
 ### Winning and losing
 
 - **Win**: reach your goal and keep the city healthy for 12 months in a row: income covers running costs, no
-  blackouts, approval at least 40%. Treasury goals count cash minus loans and need 1,000+ residents; approval goals
+  blackouts, water for medium and dense buildings, approval at least 40%. Treasury goals count cash minus loans and need 1,000+ residents; approval goals
   need 2,000+ residents. Milestones at 25/50/75% offer a choice of reward (cash grant or a growth boost).
 - After winning you can **keep playing** with the same economy (optionally keeping defeat conditions on).
 - **Lose**: 12 months bankrupt with every loan taken (one emergency loan is offered as a lifeline), approval under 10%
@@ -129,8 +144,11 @@ GEN_FIXTURES=1 npx vitest run tests/gen-fixtures.test.ts
    procedural art, roads, bulldozer, undo, new-game screen with goals, save to file, save slots, autosave.
 2. **Phase 1B** ✅ zoning & growth, RCI demand with reasons, power plants & lines, pollution & land value,
    budget & taxes, loans, approval, healthy-city goals with milestone rewards, win/lose screens.
-3. **Phase 2** water (underground view), garbage, police, fire, health, education, parks, data maps, query, graphs.
-4. **Phase 3** all road types, highways, rail, subway, buses, seaport, airport, traffic simulation.
+3. **Phase 2** ✅ water with an underground view, garbage, police/jails, fire, health, education, parks, department
+   budgets, 14 data maps, query explanations, graphs.
+4. **Phase 3** ✅ streets/roads/avenues/one-way roads, elevated highways with on-ramps, bridges, rail with stations
+   and freight yards, subways, buses, seaports and airports that gate big industry and commerce, commuter traffic
+   simulation, moving cars and trains. (Tunnels are deferred: see `docs/DECISIONS.md`.)
 5. **Phase 4** ordinances, advisors, petitioners, news ticker, neighbor & business deals.
 6. **Phase 5** reward buildings, landmarks, arcologies, disasters & emergency response.
 7. **Phase 6** day/night lighting, more variety, sound & music, settings, performance, tutorial tips.

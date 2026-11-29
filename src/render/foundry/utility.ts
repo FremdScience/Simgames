@@ -106,8 +106,7 @@ function drawLine(img: SpriteImage, x0: number, y0: number, x1: number, y1: numb
 
 /** Yellow lightning bolt with a dark outline (unpowered building marker). */
 export function renderBoltIcon(res: number): SpriteImage {
-  const s = Math.max(1, Math.round(res));
-  const shape = [
+  return pixelIcon([
     '....XXXX',
     '...XXXX.',
     '..XXXX..',
@@ -116,15 +115,34 @@ export function renderBoltIcon(res: number): SpriteImage {
     '...XXX..',
     '..XXX...',
     '.XX.....',
-  ];
+  ], [255, 220, 40], [60, 30, 10], res);
+}
+
+/** Blue water drop with a dark outline (building without water). */
+export function renderDropIcon(res: number): SpriteImage {
+  return pixelIcon([
+    '...XX...',
+    '...XX...',
+    '..XXXX..',
+    '.XXXXXX.',
+    '.XXXXXX.',
+    'XXXXXXXX',
+    '.XXXXXX.',
+    '..XXXX..',
+  ], [80, 170, 255], [10, 30, 70], res);
+}
+
+/** Tiny outlined pixel-art icon; reference point is the bottom center. */
+function pixelIcon(shape: string[], fill: number[], edge: number[], res: number): SpriteImage {
+  const s = Math.max(1, Math.round(res));
   const W = (shape[0].length + 2) * s, Hh = (shape.length + 2) * s;
   const px = new Uint8ClampedArray(W * Hh * 4);
   const filled = (x: number, y: number) => y >= 0 && y < shape.length && x >= 0 && x < shape[0].length && shape[y][x] === 'X';
   for (let y = -1; y <= shape.length; y++) {
     for (let x = -1; x <= shape[0].length; x++) {
       let col: number[] | null = null;
-      if (filled(x, y)) col = [255, 220, 40];
-      else if (filled(x - 1, y) || filled(x + 1, y) || filled(x, y - 1) || filled(x, y + 1)) col = [60, 30, 10];
+      if (filled(x, y)) col = fill;
+      else if (filled(x - 1, y) || filled(x + 1, y) || filled(x, y - 1) || filled(x, y + 1)) col = edge;
       if (!col) continue;
       for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) {
         const p = (((y + 1) * s + j) * W + (x + 1) * s + i) * 4;

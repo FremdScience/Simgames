@@ -14,6 +14,14 @@ export class CityView implements MapLayers {
   transport: Uint8Array;
   zones: Uint8Array;
   power: Uint8Array;
+  pipes: Uint8Array;
+  rail: Uint8Array;
+  subway: Uint8Array;
+  highway: Uint8Array;
+  onramp: Uint8Array;
+  oneway: Uint8Array;
+  traffic: Uint8Array;
+  watered: Uint8Array;
   bldg: Uint32Array;
   buildings = new Map<number, Building>();
 
@@ -25,12 +33,20 @@ export class CityView implements MapLayers {
     this.transport = w.transport;
     this.zones = w.zones;
     this.power = w.power;
+    this.pipes = w.pipes;
+    this.rail = w.rail;
+    this.subway = w.subway;
+    this.highway = w.highway;
+    this.onramp = w.onramp;
+    this.oneway = w.oneway;
+    this.traffic = w.traffic;
+    this.watered = w.watered;
     this.bldg = w.bldg;
     for (const b of w.buildings) this.buildings.set(b.id, b);
   }
 
   /** Apply a delta; returns world tile indices whose appearance may have changed. */
-  applyDelta(d: WorldDelta): { tiles: Set<number>; added: Building[]; removed: Building[]; updated: Building[] } {
+  applyDelta(d: WorldDelta): { tiles: Set<number>; added: Building[]; removed: Building[]; updated: Building[]; traffic: boolean; watered: boolean } {
     const n = this.n;
     const W = n + 1;
     const tiles = new Set<number>();
@@ -56,6 +72,12 @@ export class CityView implements MapLayers {
       this.transport[ti] = d.transport[i];
       this.zones[ti] = d.zones[i];
       this.power[ti] = d.power[i];
+      this.pipes[ti] = d.pipes[i];
+      this.rail[ti] = d.rail[i];
+      this.subway[ti] = d.subway[i];
+      this.highway[ti] = d.highway[i];
+      this.onramp[ti] = d.onramp[i];
+      this.oneway[ti] = d.oneway[i];
       this.bldg[ti] = d.bldg[i];
       touch(ti % n, Math.floor(ti / n));
     }
@@ -79,6 +101,8 @@ export class CityView implements MapLayers {
         }
       }
     }
-    return { tiles, added, removed, updated };
+    if (d.traffic) this.traffic = d.traffic;
+    if (d.watered) this.watered = d.watered;
+    return { tiles, added, removed, updated, traffic: !!d.traffic, watered: !!d.watered };
   }
 }

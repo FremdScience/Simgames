@@ -1,22 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { lPath, planRoad, planBuilding } from '../src/shared/plans';
 import type { MapLayers } from '../src/shared/terrain';
-import { checkSlopeInvariant, tileCorners, tileRoadSlope } from '../src/shared/terrain';
+import { blankLayers, checkSlopeInvariant, tileCorners, tileRoadSlope } from '../src/shared/terrain';
 
 function flatMap(n = 16, h = 10): MapLayers {
   return {
     n, waterLevel: 8,
     heights: new Uint8Array((n + 1) ** 2).fill(h),
-    trees: new Uint8Array(n * n), transport: new Uint8Array(n * n), bldg: new Uint32Array(n * n), zones: new Uint8Array(n * n), power: new Uint8Array(n * n),
+    trees: new Uint8Array(n * n), ...blankLayers(n),
   };
 }
 
 describe('lPath', () => {
   it('goes along the longer axis first and marks the corner', () => {
     const p = lPath(0, 0, 4, 2);
-    expect(p[0]).toEqual({ x: 0, y: 0, axis: 1 });
-    expect(p[4]).toEqual({ x: 4, y: 0, axis: 3 });
-    expect(p[p.length - 1]).toEqual({ x: 4, y: 2, axis: 2 });
+    expect(p[0]).toEqual({ x: 0, y: 0, axis: 1, dir: 1 });
+    expect(p[4]).toEqual({ x: 4, y: 0, axis: 3, dir: 2 });
+    expect(p[p.length - 1]).toEqual({ x: 4, y: 2, axis: 2, dir: 2 });
     expect(p.length).toBe(7);
   });
   it('handles straight and single-tile paths', () => {
@@ -56,7 +56,7 @@ describe('planRoad', () => {
     const m = flatMap();
     m.bldg[1 * m.n + 4] = 7;
     expect(planRoad(m, 1, 1, 6, 1).ok).toBe(false);
-    const w = flatMap(16, 7); // all below sea level
+    const w = flatMap(16, 7); // all below sea level: a bridge needs land at both ends
     expect(planRoad(w, 1, 1, 3, 1).ok).toBe(false);
   });
 

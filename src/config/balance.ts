@@ -26,6 +26,56 @@ export interface PlantSpec {
   /** Must touch water (hydro). */
   needsWater?: boolean;
 }
+
+export type Dept = 'police' | 'fire' | 'health' | 'education' | 'parks' | 'utilities' | 'transit';
+export type CivicCategory =
+  | 'police' | 'jail' | 'fire' | 'health' | 'school' | 'library' | 'museum' | 'park'
+  | 'water' | 'waterTreatment' | 'landfill' | 'incinerator' | 'recycling'
+  | 'busStop' | 'railStation' | 'freightYard' | 'subwayStation' | 'seaport' | 'airport';
+
+export interface CivicSpec {
+  name: string;
+  size: number;
+  cost: number;
+  /** Yearly upkeep at 100% funding. */
+  upkeep: number;
+  category: CivicCategory;
+  dept: Dept;
+  /** Coverage radius in tiles (effect fades linearly to zero at the edge). */
+  radius?: number;
+  /** Capacity: jail inmates, school students, water units/month, garbage tons (landfill total, burners per month). */
+  capacity?: number;
+  /** Land value bonus at the center (parks). */
+  landValue?: number;
+  /** Citywide approval bonus (zoo, stadium, museum). */
+  approval?: number;
+  pollution?: number;
+  /** Electricity produced (waste-to-energy). */
+  power?: number;
+  unlockYear?: number;
+  /** Must touch water (marina, seaport, desalination). */
+  needsWater?: boolean;
+  /** Must touch a rail line (rail station, freight yard). */
+  needsRail?: boolean;
+  /** Short description for the build menu. */
+  blurb: string;
+}
+
+export type RoadKind = 'street' | 'road' | 'avenue' | 'oneway' | 'highway';
+
+export interface RoadSpec {
+  name: string;
+  /** Value stored in the transport layer (highway uses its own layer). */
+  code: number;
+  cost: number;
+  upkeep: number;
+  /** Trips per month the tile can carry before congestion. */
+  capacity: number;
+  /** Travel cost per tile (lower = faster). */
+  travel: number;
+  unlockYear?: number;
+  blurb: string;
+}
 export type MapSizeName = 'small' | 'medium' | 'large';
 export type SpeedName = 'paused' | 'slow' | 'medium' | 'fast' | 'cheetah';
 
@@ -180,7 +230,9 @@ export const BALANCE = {
     smoothing: 0.18,
     taxWeight: 3.2,
     unemploymentWeight: 70,
-    pollutionWeight: 0.35,
+    pollutionWeight: 0.3,
+    /** Most approval pollution can cost. */
+    maxPollutionPenalty: 25,
     blackoutWeight: 45,
     debtWeight: 8,
     growthBonus: 8,
@@ -218,6 +270,130 @@ export const BALANCE = {
     ousterMonths: 24,
   },
 
+  /** Service, utility, park and transport buildings (Phases 2-3). */
+  civic: {
+    'police': { name: 'Police Station', size: 2, cost: 2_000, upkeep: 320, category: 'police', dept: 'police', radius: 13, blurb: 'Fights crime nearby. Arrests need jail space.' },
+    'police-hq': { name: 'Police Headquarters', size: 3, cost: 6_500, upkeep: 850, category: 'police', dept: 'police', radius: 21, unlockYear: 1920, blurb: 'Large crime-fighting radius.' },
+    'jail': { name: 'Jail', size: 3, cost: 7_000, upkeep: 1_000, category: 'jail', dept: 'police', capacity: 900, blurb: 'Holds criminals so police stay effective. Lowers nearby land value.' },
+    'fire': { name: 'Fire Station', size: 2, cost: 2_000, upkeep: 300, category: 'fire', dept: 'fire', radius: 13, blurb: 'Lowers fire risk nearby.' },
+    'fire-hq': { name: 'Fire Headquarters', size: 3, cost: 6_000, upkeep: 800, category: 'fire', dept: 'fire', radius: 21, unlockYear: 1920, blurb: 'Large fire-protection radius.' },
+    'clinic': { name: 'Clinic', size: 1, cost: 1_500, upkeep: 260, category: 'health', dept: 'health', radius: 9, blurb: 'Neighborhood health care.' },
+    'hospital': { name: 'Hospital', size: 3, cost: 8_000, upkeep: 1_200, category: 'health', dept: 'health', radius: 22, blurb: 'Big health boost; residents live longer.' },
+    'school': { name: 'Elementary School', size: 2, cost: 2_500, upkeep: 380, category: 'school', dept: 'education', radius: 11, capacity: 900, blurb: 'Basic education for nearby children.' },
+    'high-school': { name: 'High School', size: 3, cost: 5_000, upkeep: 700, category: 'school', dept: 'education', radius: 17, capacity: 1_600, blurb: 'Raises education further.' },
+    'college': { name: 'College', size: 4, cost: 15_000, upkeep: 1_600, category: 'school', dept: 'education', radius: 32, capacity: 3_000, unlockYear: 1900, blurb: 'Highly educated workers attract high-tech industry.' },
+    'library': { name: 'Library', size: 2, cost: 2_500, upkeep: 220, category: 'library', dept: 'education', radius: 15, blurb: 'Lifelong learning boosts education nearby.' },
+    'museum': { name: 'Museum', size: 3, cost: 6_000, upkeep: 500, category: 'museum', dept: 'education', approval: 2, blurb: 'Citywide education and pride.' },
+    'park-small': { name: 'Small Park', size: 1, cost: 200, upkeep: 15, category: 'park', dept: 'parks', radius: 4, landValue: 22, blurb: 'Raises nearby land value.' },
+    'plaza': { name: 'Plaza', size: 1, cost: 300, upkeep: 20, category: 'park', dept: 'parks', radius: 4, landValue: 18, blurb: 'A paved square that downtowns love.' },
+    'playground': { name: 'Playground', size: 1, cost: 250, upkeep: 15, category: 'park', dept: 'parks', radius: 4, landValue: 20, blurb: 'Families love it.' },
+    'park-large': { name: 'Large Park', size: 3, cost: 1_500, upkeep: 80, category: 'park', dept: 'parks', radius: 8, landValue: 38, blurb: 'Big land value boost over a wide area.' },
+    'ballfield': { name: 'Ball Field', size: 2, cost: 1_000, upkeep: 60, category: 'park', dept: 'parks', radius: 6, landValue: 25, blurb: 'Weekend games and cheering crowds.' },
+    'marina': { name: 'Marina', size: 3, cost: 2_500, upkeep: 100, category: 'park', dept: 'parks', radius: 8, landValue: 42, needsWater: true, blurb: 'Waterfront glamour. Must touch water.' },
+    'zoo': { name: 'Zoo', size: 4, cost: 8_000, upkeep: 800, category: 'park', dept: 'parks', radius: 12, landValue: 30, approval: 3, blurb: 'A citywide favorite.' },
+    'stadium': { name: 'Stadium', size: 4, cost: 12_000, upkeep: 1_000, category: 'park', dept: 'parks', radius: 10, landValue: 12, approval: 4, blurb: 'Big-league pride (and big-league traffic).' },
+    'water-pump': { name: 'Water Pump', size: 1, cost: 600, upkeep: 60, category: 'water', dept: 'utilities', capacity: 900, blurb: 'Pumps water into connected pipes. Twice the output next to fresh water.' },
+    'water-tower': { name: 'Water Tower', size: 1, cost: 300, upkeep: 30, category: 'water', dept: 'utilities', capacity: 350, blurb: 'Small, cheap water supply anywhere.' },
+    'water-treatment': { name: 'Water Treatment Plant', size: 3, cost: 8_000, upkeep: 800, category: 'waterTreatment', dept: 'utilities', capacity: 25_000, blurb: 'Clean water improves health citywide.' },
+    'desalination': { name: 'Desalination Plant', size: 3, cost: 12_000, upkeep: 1_000, category: 'water', dept: 'utilities', capacity: 9_000, needsWater: true, unlockYear: 1975, blurb: 'Lots of water. Must touch water.' },
+    'landfill': { name: 'Landfill', size: 3, cost: 1_000, upkeep: 100, category: 'landfill', dept: 'utilities', capacity: 150_000, pollution: 40, blurb: 'Cheap but fills up, smells and lowers land value.' },
+    'incinerator': { name: 'Incinerator', size: 2, cost: 6_000, upkeep: 600, category: 'incinerator', dept: 'utilities', capacity: 3_000, pollution: 130, blurb: 'Burns garbage every month. Dirty.' },
+    'wte': { name: 'Waste-to-Energy Plant', size: 3, cost: 14_000, upkeep: 1_200, category: 'incinerator', dept: 'utilities', capacity: 4_000, pollution: 90, power: 400, unlockYear: 1975, blurb: 'Burns garbage and makes 400 MW.' },
+    'recycling': { name: 'Recycling Center', size: 2, cost: 5_000, upkeep: 500, category: 'recycling', dept: 'utilities', capacity: 0, unlockYear: 1970, blurb: 'Cuts garbage by about a fifth.' },
+    'bus-stop': { name: 'Bus Stop', size: 1, cost: 150, upkeep: 30, category: 'busStop', dept: 'transit', radius: 4, blurb: 'Some commuters ride the bus between nearby stops.' },
+    'rail-station': { name: 'Rail Station', size: 2, cost: 600, upkeep: 120, category: 'railStation', dept: 'transit', radius: 5, needsRail: true, blurb: 'Commuters ride trains between stations. Must touch rail.' },
+    'freight-yard': { name: 'Freight Yard', size: 3, cost: 3_000, upkeep: 300, category: 'freightYard', dept: 'transit', radius: 14, needsRail: true, blurb: 'Boosts nearby industry and moves trucks off the roads. Must touch rail.' },
+    'subway-station': { name: 'Subway Station', size: 1, cost: 500, upkeep: 90, category: 'subwayStation', dept: 'transit', radius: 5, unlockYear: 1910, blurb: 'Connects to subway tunnels below.' },
+    'seaport': { name: 'Seaport', size: 4, cost: 10_000, upkeep: 1_200, category: 'seaport', dept: 'transit', needsWater: true, blurb: 'Big industry needs a port to export. Must touch water.' },
+    'airport': { name: 'Airport', size: 4, cost: 12_000, upkeep: 1_400, category: 'airport', dept: 'transit', unlockYear: 1925, blurb: 'Big business needs an airport.' },
+    'airport-large': { name: 'International Airport', size: 6, cost: 30_000, upkeep: 3_000, category: 'airport', dept: 'transit', unlockYear: 1960, blurb: 'Supports a much larger commercial sector.' },
+  } as Record<string, CivicSpec>,
+
+  services: {
+    /** Department names shown in the budget. */
+    depts: { police: 'Police', fire: 'Fire', health: 'Health', education: 'Education', parks: 'Parks', utilities: 'Water & Garbage', transit: 'Transit' } as Record<Dept, string>,
+    /** Water used per footprint tile per month by density (light/medium/dense). */
+    waterUse: [0, 6, 20, 50],
+    /** Pipes water everything within this many tiles. */
+    pipeReach: 4,
+    /** Medium and dense buildings need water; this many months of grace for 1B saves. */
+    waterGraceMonths: 24,
+    /** Garbage tons per footprint tile per month by density. */
+    garbage: [0, 2.5, 6, 14],
+    recyclingCut: 0.2,
+    /** Inmates generated per point of police coverage-weighted crime. */
+    arrestsPerCrime: 0.02,
+    /** Education level drifts toward school coverage at this monthly rate. */
+    educationDrift: 0.03,
+    /** Service buildings use this much power per footprint tile (parks use none). */
+    civicPowerPerTile: 1.5,
+    /** Coverage of an unpowered service building, as a fraction of normal. */
+    unpoweredService: 0.3,
+    /**
+     * How services shape the city. Scores are 0..1 attractiveness terms; caps limit occupancy;
+     * approval values are points; demand values are shifts on the -1..1 RCI scale.
+     */
+    effects: {
+      crimeScore: 0.35,
+      healthScore: 0.08,
+      fireScore: 0.05,
+      educationComScore: 0.15,
+      freightIndScore: 0.15,
+      /** Medium/dense buildings without water can't fill beyond this. */
+      waterlessCap: 0.35,
+      /** Commute cost above which homes start to lose appeal, and penalty when no job is reachable. */
+      commuteOk: 45,
+      noJobsPenalty: 0.2,
+      /** Job buildings fill to this floor plus their reachable-worker share. */
+      workersFloor: 0.15,
+      /** Educated cities pollute less (high-tech industry): up to this share at 100 education. */
+      educationCleaner: 0.5,
+      landValueCrime: 0.12,
+      landValueNuisance: 35,
+      approvalCrime: 14,
+      approvalGarbage: 12,
+      approvalCommute: 10,
+      approvalDry: 12,
+      approvalHealth: 6,
+      demandCrime: 0.45,
+      demandGarbage: 0.4,
+      demandCommute: 0.35,
+      demandDry: 0.5,
+      demandEducationCom: 0.12,
+      /** Industry/commerce demand without the port or airport they need beyond the thresholds. */
+      demandNoPort: -0.6,
+      /** Garbage and crime only start to bother people as the city grows (full effect at these populations). */
+      garbageFullPop: 2_500,
+      crimeFullPop: 8_000,
+    },
+  },
+
+  transport: {
+    roads: {
+      street: { name: 'Street', code: 2, cost: 6, upkeep: 0.6, capacity: 220, travel: 1.3, blurb: 'Cheap and quiet. Low capacity.' },
+      road: { name: 'Road', code: 1, cost: 10, upkeep: 1.2, capacity: 500, travel: 1.0, blurb: 'The workhorse.' },
+      avenue: { name: 'Avenue', code: 3, cost: 25, upkeep: 2.5, capacity: 1_200, travel: 0.85, blurb: 'Wide, fast, high capacity.' },
+      oneway: { name: 'One-way Road', code: 4, cost: 14, upkeep: 1.4, capacity: 900, travel: 0.9, blurb: 'Traffic flows in the direction you drag.' },
+      highway: { name: 'Highway', code: 0, cost: 60, upkeep: 5, capacity: 3_500, travel: 0.4, unlockYear: 1930, blurb: 'Elevated and very fast. Connects to roads only through on-ramps.' },
+    } as Record<RoadKind, RoadSpec>,
+    onRamp: 120,
+    rail: { cost: 25, upkeep: 2 },
+    subway: { cost: 50, upkeep: 3, unlockYear: 1910 },
+    /** Bridges over water cost this multiple of the normal price. */
+    bridgeMultiplier: 4,
+    pipe: { cost: 4, upkeep: 0.2 },
+    /** Commuting: how far (travel cost) people will go to work, and walking distance to transit. */
+    maxCommute: 70,
+    transitShare: { bus: 0.25, rail: 0.45, subway: 0.5 },
+    /** Road load of a transit trip compared with a car (buses still use the road). */
+    busLoad: 0.25,
+    /** Jobs above which industry/commerce need a seaport/airport to keep growing. */
+    portThreshold: 2_500,
+    airportThreshold: 2_500,
+    largeAirportThreshold: 12_000,
+    /** Pollution added per unit of congestion on a road tile. */
+    trafficPollution: 12,
+  },
   maintenance: {
     /** Yearly upkeep per road tile, charged monthly. */
     roadPerTilePerYear: 1.2,

@@ -26,4 +26,13 @@ export const Icons = {
   undo: () => <P><><path d="M9 14l-5-5 5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></></P>,
   menu: () => <P><path d="M4 6h16M4 12h16M4 18h16" /></P>,
   save: () => <P><><path d="M5 3h11l3 3v15H5z" /><path d="M8 3v6h8V3M8 21v-7h8v7" /></></P>,
+  rail: () => <P><><path d="M8 3L5 21M16 3l3 18" /><path d="M6.5 7h11M6 12h12M5.4 17h13.2" /></></P>,
+  pipe: () => <P><><path d="M3 9h7a3 3 0 0 1 3 3v9" /><path d="M3 14h4a1 1 0 0 1 1 1v6" /><path d="M17 3c1.6 2.3 3 3.9 3 5.6a3 3 0 0 1-6 0c0-1.7 1.4-3.3 3-5.6z" /></></P>,
+  garbage: () => <P><><path d="M4 7h16M9 7V4h6v3" /><path d="M6 7l1 14h10l1-14" /><path d="M10 11v6M14 11v6" /></></P>,
+  services: () => <P><><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z" /><path d="M9 12l2 2 4-4" /></></P>,
+  parks: () => <P><><circle cx="9" cy="9" r="5" /><path d="M9 14v7M15.5 21v-5" /><circle cx="16" cy="13" r="3.2" /><path d="M3 21h18" /></></P>,
+  transit: () => <P><><rect x="5" y="3" width="14" height="14" rx="2.5" /><path d="M5 11h14M8 21l1.5-4M16 21l-1.5-4" /><circle cx="8.5" cy="14" r=".8" /><circle cx="15.5" cy="14" r=".8" /></></P>,
+  underground: () => <P><><path d="M3 8l9-4 9 4-9 4z" /><path d="M3 13l9 4 9-4" stroke-dasharray="2 2" /><path d="M12 12v8M9 17l3 3 3-3" /></></P>,
+  data: () => <P><><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z" /><path d="M9 3v15M15 6v15" /></></P>,
+  graphs: () => <P><><path d="M4 4v16h16" /><path d="M7 15l4-5 3 3 5-7" /></></P>,
 };

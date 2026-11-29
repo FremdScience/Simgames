@@ -1,4 +1,4 @@
-import type { Difficulty, PlantKind } from '../config/balance';
+import type { Dept, Difficulty, PlantKind } from '../config/balance';
 
 export type Rotation = 0 | 1 | 2 | 3;
 export type Phase = 'terraform' | 'running' | 'won' | 'lost';
@@ -76,6 +76,13 @@ export interface Building {
   powered: boolean;
   /** Set for power plants. */
   plant?: PlantKind;
+  /** Receives water (Phase 2). */
+  water?: boolean;
+  /** Landfill tons stored. */
+  fill?: number;
+  /** Residential: average commute cost (255 = can't reach jobs). Jobs: share of jobs workers can reach (0..1). */
+  commute?: number;
+  workers?: number;
 }
 
 export interface Loan {
@@ -91,7 +98,7 @@ export interface Loan {
 export interface Budget {
   tax: { res: number; com: number; ind: number };
   /** Department funding in percent (0..120). */
-  funding: { roads: number; power: number };
+  funding: { roads: number; power: number } & Record<Dept, number>;
 }
 
 /** One month of money in and out, by category. */
@@ -103,6 +110,13 @@ export interface MonthReport {
   power: number;
   loans: number;
   construction: number;
+  police: number;
+  fire: number;
+  health: number;
+  education: number;
+  parks: number;
+  utilities: number;
+  transit: number;
 }
 
 export interface Demand {
@@ -122,6 +136,27 @@ export interface CityStats {
   unpowered: number;
   avgLandValue: number;
   avgPollution: number;
+  /** Phase 2/3 city statistics. */
+  crime: number;
+  fireRisk: number;
+  health: number;
+  /** City education level 0..100. */
+  education: number;
+  lifeExpectancy: number;
+  waterSupply: number;
+  waterDemand: number;
+  waterTreated: number;
+  dry: number;
+  garbageMade: number;
+  garbageCapacity: number;
+  garbageBacklog: number;
+  traffic: number;
+  commute: number;
+  transitRiders: number;
+  inmates: number;
+  jailCapacity: number;
+  hasSeaport: boolean;
+  airport: 0 | 1 | 2;
 }
 
 export interface GoalState {
@@ -145,12 +180,15 @@ export interface GoalState {
   boostMonths: number;
   /** Day of the last emergency loan (null = never). */
   emergencyLoanDay: number | null;
+  /** Months left in which buildings don't yet need water (cities from before water existed). */
+  waterGraceMonths: number;
 }
 
 /** Health checklist for the goal, computed monthly. */
 export interface GoalHealth {
   income: boolean;
   power: boolean;
+  water: boolean;
   approval: boolean;
   target: boolean;
   /** Progress toward the target, 0..1 (before the healthy streak). */
@@ -173,11 +211,20 @@ export interface MonthlyRecord {
   expenses: number;
   population: number;
   approval?: number;
+  crime?: number;
+  pollution?: number;
+  traffic?: number;
+  education?: number;
+  health?: number;
+  jobs?: number;
 }
 
-/** Transport layer values (one per tile). Later phases add more kinds. */
+/** Transport layer values (one per tile): road kinds. Highways, rail and subway have their own layers. */
 export const TRANSPORT_NONE = 0;
 export const TRANSPORT_ROAD = 1;
+export const TRANSPORT_STREET = 2;
+export const TRANSPORT_AVENUE = 3;
+export const TRANSPORT_ONEWAY = 4;
 
 /** Zone layer values: kind * 4 + density (0 = unzoned). */
 export const ZONE_KIND_CODE: Record<ZoneKind, number> = { res: 1, com: 2, ind: 3 };

@@ -8,7 +8,7 @@ import type { CitySummary } from '../shared/protocol';
 import type { GoalHealth, LoseReason } from '../shared/types';
 import type { SimCtx } from './ctx';
 import { loansMaxed } from './economy';
-import { type CityState, dateOf } from './state';
+import { type CityState, dateOf, reportIncome, reportUpkeep } from './state';
 
 const G = BALANCE.goals;
 
@@ -27,7 +27,13 @@ export function goalProgress(state: CityState): number {
 
 function incomeCoversCosts(state: CityState): boolean {
   const r = state.lastReport;
-  return r.resTax + r.comTax + r.indTax >= r.roads + r.power + r.loans;
+  return reportIncome(r) >= reportUpkeep(r);
+}
+
+/** Water counts once the city is big enough to need it: no more than 3% of buildings dry. */
+function waterOk(state: CityState): boolean {
+  if (state.goal.waterGraceMonths > 0) return true;
+  return state.stats.dry <= Math.max(1, state.buildings.size * 0.03);
 }
 
 function powerOk(state: CityState): boolean {
@@ -42,6 +48,7 @@ export function goalHealth(state: CityState): GoalHealth | null {
   return {
     income: incomeCoversCosts(state),
     power: powerOk(state),
+    water: waterOk(state),
     approval: state.approval >= (g.type === 'approval' ? g.target : G.minApproval),
     target: progress >= 1 && popOk,
     progress: Math.max(0, Math.min(1, progress)),
@@ -107,7 +114,7 @@ export function monthlyGoals(ctx: SimCtx): void {
       if (s.goal.approvalMonths >= G.approvalYears * 12) { win(ctx); return; }
     } else {
       const popOk = g.type !== 'treasury' || s.stats.population >= G.treasuryMinPopulation;
-      const healthy = progress >= 1 && incomeOk && pOk && popOk && s.approval >= G.minApproval;
+      const healthy = progress >= 1 && incomeOk && pOk && waterOk(s) && popOk && s.approval >= G.minApproval;
       const was = s.goal.healthyStreak;
       s.goal.healthyStreak = healthy ? was + 1 : 0;
       if (healthy && was === 0) ctx.message('info', `Goal reached! Keep the city healthy for ${G.healthyMonths} months to win.`);
@@ -193,6 +200,13 @@ const TIPS: { id: number; when: (s: CityState, roads: number) => boolean; text: 
   { id: 4, when: (s) => s.demand.com > 0.35 && s.stats.population > 300, text: 'Tip: commercial demand is high (C bar). Zone some commercial land near homes.' },
   { id: 5, when: (s) => s.stats.powerSupply > 0 && s.stats.powerDemand > s.stats.powerSupply * 0.85, text: 'Tip: your power plants are nearly maxed out. Build another before blackouts start.' },
   { id: 6, when: (s) => s.stats.population > 1500 && !incomeCoversCosts(s), text: 'Tip: you are spending more than you earn each month. Check the Budget window.' },
+  { id: 7, when: (s) => s.stats.population > 600 && s.stats.waterSupply === 0, text: 'Tip: medium and dense zones need water. Build a water pump (Water button) and run pipes under the city (U shows underground).' },
+  { id: 8, when: (s) => s.stats.garbageBacklog > 400, text: 'Tip: garbage is piling up. Build a landfill or incinerator (Garbage button), away from homes.' },
+  { id: 9, when: (s) => s.stats.population > 2000 && s.stats.crime > 60, text: 'Tip: crime is rising. Police stations cover the area around them (Services button).' },
+  { id: 10, when: (s) => s.stats.population > 3000 && s.stats.education < 30, text: 'Tip: schools raise education, which attracts offices and cleaner industry.' },
+  { id: 11, when: (s) => s.stats.traffic > 90, text: 'Tip: roads are congested. Avenues, one-way roads, highways and transit move more people (Transport button).' },
+  { id: 12, when: (s) => s.stats.indJobs > BALANCE.transport.portThreshold * 0.8 && !s.stats.hasSeaport, text: 'Tip: industry will soon need a seaport (on the shore) or a freight rail yard to keep growing.' },
+  { id: 13, when: (s) => s.stats.comJobs > BALANCE.transport.airportThreshold * 0.8 && s.stats.airport === 0, text: 'Tip: commerce will soon need an airport to keep growing.' },
 ];
 
 export function monthlyTips(ctx: SimCtx, roads: number): void {

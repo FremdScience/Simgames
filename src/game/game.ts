@@ -4,9 +4,11 @@
  */
 import { Application, Graphics } from 'pixi.js';
 import { BALANCE, type SpeedName } from '../config/balance';
-import type { Command, HudStats, WorldInit } from '../shared/protocol';
+import type { Command, DataMapKind, HudStats, WorldInit } from '../shared/protocol';
 import { cornerToView, isoX, isoY, tileToView } from '../shared/geom';
-import { planBuilding, planBulldoze, planDezone, planPlant, planPowerLine, planRoad, planZone } from '../shared/plans';
+import {
+  planBuilding, planBulldoze, planCivic, planDezone, planOnRamp, planPlant, planPowerLine, planRail, planRoad, planUnderground, planZone,
+} from '../shared/plans';
 import { cornerIndex, tileCorners } from '../shared/terrain';
 import type { NewGameParams, Rotation } from '../shared/types';
 import { Camera } from '../render/camera';
@@ -15,11 +17,13 @@ import { type Pick, pickTile } from '../render/picking';
 import { SpriteStore } from '../render/spriteStore';
 import { renderMinimap } from '../render/thumbnail';
 import { WorldRenderer } from '../render/world';
+import { Vehicles } from '../render/vehicles';
 import { encodeSaveFile, saveFileName } from '../save/format';
 import type { SaveFile } from '../save/serialize';
 import { nextAutosaveSlot, writeSlot } from '../save/slots';
 import {
-  cursorInfo, endScreen, flyout, fps, loadingText, messages, queryInfo, rotationSig, screen, settings, stats, toast, tool, zoomLevel,
+  cursorInfo, dataMapSig, dialog, endScreen, flyout, fps, loadingText, messages, queryInfo, rotationSig, screen, settings, stats, toast, tool,
+  undergroundSig, zoomLevel,
 } from '../ui/state';
 import { qualityRes } from './settings';
 import { SimClient } from './simClient';
@@ -28,7 +32,7 @@ export type StartSpec = { type: 'new'; params: NewGameParams } | { type: 'load';
 
 type Drag =
   | { kind: 'pan'; sx: number; sy: number }
-  | { kind: 'road' | 'bulldoze' | 'zone' | 'dezone' | 'powerLine'; x0: number; y0: number; x1: number; y1: number }
+  | { kind: 'road' | 'bulldoze' | 'zone' | 'dezone' | 'powerLine' | 'rail' | 'pipe' | 'subway'; x0: number; y0: number; x1: number; y1: number }
   | { kind: 'brush'; stroke: number; level: number; last: number };
 
 const BRUSH_REPEAT_MS = 130;
@@ -38,6 +42,7 @@ export class Game {
   camera = new Camera();
   view: CityView | null = null;
   world: WorldRenderer | null = null;
+  vehicles: Vehicles | null = null;
   store: SpriteStore;
   sim: SimClient;
   private overlay = new Graphics();
@@ -62,8 +67,10 @@ export class Game {
       delta: (d) => {
         if (!this.view || !this.world) return;
         const ch = this.view.applyDelta(d);
-        this.world.applyChanges(ch.tiles, ch.added, ch.removed, ch.updated);
+        this.world.applyChanges(ch.tiles, ch.added, ch.removed, ch.updated, ch.watered);
         this.previewDirty = true;
+        // Data maps follow the simulation: refresh when the monthly maps change.
+        if (ch.traffic && this.world.dataMapKind) this.refreshDataMap();
       },
       stats: (s) => { this.lastStats = s; stats.value = s; },
       messages: (m) => {
@@ -111,6 +118,9 @@ export class Game {
     loadingText.value = 'Drawing the world…';
     this.world.build(this.camera.rotation);
     this.world.overlay.addChild(this.overlay);
+    this.vehicles = new Vehicles(this.view, this.world, this.store);
+    undergroundSig.value = false;
+    dataMapSig.value = null;
     this.app.stage.addChild(this.world.root);
     const n = w.n;
     this.centerOn(n / 2, n / 2);
@@ -139,7 +149,7 @@ export class Game {
     cam.width = this.app.screen.width;
     cam.height = this.app.screen.height;
     // Keyboard / edge panning.
-    const sp = (dt / 1000) * 900;
+    const sp = (dt / 1000) * 900 * (settings.value.scrollSpeed ?? 1);
     let px = 0, py = 0;
     if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) px += sp;
     if (this.keys.has('ArrowRight') || this.keys.has('KeyD')) px -= sp;
@@ -163,6 +173,7 @@ export class Game {
     this.world.cull(x0 - 64, y0 - 64, x1 + 64, y1 + 64);
     this.world.setZoomForTextures(cam.zoom, this.app.renderer.resolution);
     this.world.tick(dt);
+    this.vehicles?.update(dt, BALANCE.time.daysPerSecond[this.lastStats?.speed ?? 'paused']);
     zoomLevel.value = Math.round(cam.zoom * 100) / 100;
     // Brush tools repeat while the mouse is held.
     if (this.drag?.kind === 'brush' && this.elapsed - this.drag.last > BRUSH_REPEAT_MS) {
@@ -250,8 +261,14 @@ export class Game {
     const p = this.pickAt(sx, sy);
     if (!p) return;
     switch (t) {
-      case 'road': case 'bulldoze': case 'zone': case 'dezone': case 'powerLine':
+      case 'road': case 'bulldoze': case 'zone': case 'dezone': case 'powerLine': case 'rail': case 'pipe': case 'subway':
         this.drag = { kind: t, x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+        break;
+      case 'civic':
+        this.command({ type: 'civic', kind: tool.value.civic, x: p.x, y: p.y });
+        break;
+      case 'onramp':
+        this.command({ type: 'onramp', x: p.x, y: p.y });
         break;
       case 'plant':
         this.command({ type: 'plant', kind: tool.value.plant, x: p.x, y: p.y });
@@ -294,8 +311,11 @@ export class Game {
     this.app.canvas.releasePointerCapture?.(e.pointerId);
     if (d.kind === 'pan' || d.kind === 'brush') return;
     const r = { x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 };
-    if (d.kind === 'road') this.command({ type: 'road', ...r });
-    else if (d.kind === 'bulldoze') this.command({ type: 'bulldoze', ...r });
+    if (d.kind === 'road') this.command({ type: 'road', ...r, kind: tool.value.road });
+    else if (d.kind === 'rail') this.command({ type: 'rail', ...r });
+    else if (d.kind === 'pipe') this.command({ type: 'underground', layer: 'pipes', ...r });
+    else if (d.kind === 'subway') this.command({ type: 'underground', layer: 'subway', ...r });
+    else if (d.kind === 'bulldoze') this.command({ type: 'bulldoze', ...r, layer: this.world?.underground ? 'underground' : 'surface' });
     else if (d.kind === 'zone') this.command({ type: 'zone', ...r, zone: tool.value.zone.kind, density: tool.value.zone.density });
     else if (d.kind === 'dezone') this.command({ type: 'dezone', ...r });
     else if (d.kind === 'powerLine') this.command({ type: 'powerLine', ...r });
@@ -321,6 +341,9 @@ export class Game {
       case 'KeyT': setTool('treesAdd'); break;
       case 'KeyZ': setTool('zone'); break;
       case 'KeyP': setTool('powerLine'); break;
+      case 'KeyU': this.setUnderground(!undergroundSig.value); break;
+      case 'KeyM': this.showDataMap(dataMapSig.value ? null : 'landValue'); break;
+      case 'KeyG': dialog.value = dialog.value === 'graphs' ? null : 'graphs'; break;
       case 'BracketLeft': tool.value = { ...tool.value, brush: Math.max(0, tool.value.brush - 1) }; this.previewDirty = true; break;
       case 'BracketRight': tool.value = { ...tool.value, brush: Math.min(5, tool.value.brush + 1) }; this.previewDirty = true; break;
       case 'Space': e.preventDefault(); this.togglePause(); break;
@@ -413,23 +436,60 @@ export class Game {
       cursorInfo.value = { text, x: this.mouse.x, y: this.mouse.y, bad: isBad };
     };
     const d = this.drag;
-    if (t.id === 'road') {
-      if (d?.kind === 'road') {
-        const plan = planRoad(m, d.x0, d.y0, d.x1, d.y1);
-        for (const pt of plan.tiles) tile(pt.x, pt.y, pt.ok ? good : bad);
-        info(plan.ok ? `$${plan.cost.toLocaleString()}` : plan.reason ?? "Can't build here", !plan.ok);
+    if (t.id === 'road' || t.id === 'rail' || t.id === 'pipe' || t.id === 'subway') {
+      const spec = t.id === 'road' ? BALANCE.transport.roads[t.road] : null;
+      const unit = spec ? spec.cost : t.id === 'rail' ? BALANCE.transport.rail.cost : t.id === 'pipe' ? BALANCE.transport.pipe.cost : BALANCE.transport.subway.cost;
+      const name = spec ? spec.name : t.id === 'rail' ? 'Rail' : t.id === 'pipe' ? 'Water pipe' : 'Subway tunnel';
+      const locked = (spec?.unlockYear ?? (t.id === 'subway' ? BALANCE.transport.subway.unlockYear : 0)) > (this.lastStats?.year ?? 9999) && this.lastStats?.difficulty !== 'sandbox';
+      if (d && d.kind === t.id) {
+        const plan = t.id === 'road' ? planRoad(m, d.x0, d.y0, d.x1, d.y1, t.road)
+          : t.id === 'rail' ? planRail(m, d.x0, d.y0, d.x1, d.y1)
+            : planUnderground(m, d.x0, d.y0, d.x1, d.y1, t.id === 'pipe' ? 'pipes' : 'subway');
+        for (const pt of plan.tiles) tile(pt.x, pt.y, !pt.ok ? bad : pt.bridge ? 0x60c0ff : pt.existing ? 0xaaaaaa : good, pt.existing ? 0.15 : 0.35);
+        const bridge = plan.tiles.some((pt) => pt.bridge && !pt.existing);
+        info(locked ? `${name}s are not available yet` : plan.ok ? `$${Math.round(plan.cost).toLocaleString()}${bridge ? ' (includes bridge)' : ''}` : plan.reason ?? "Can't build here", locked || !plan.ok);
       } else {
         tile(p.x, p.y, 0xffffff, 0.2);
-        info('Road $10/tile — drag to build');
+        info(`${name} $${unit}/tile — drag to build${t.id === 'road' && t.road === 'oneway' ? ' (traffic flows the way you drag)' : ''}`);
       }
+      return;
+    }
+    if (t.id === 'onramp') {
+      const plan = planOnRamp(m, p.x, p.y);
+      tile(p.x, p.y, plan.ok ? good : bad);
+      info(plan.ok ? `On-ramp $${plan.cost}` : plan.reason ?? "Can't build here", !plan.ok);
+      return;
+    }
+    if (t.id === 'civic') {
+      const spec = BALANCE.civic[t.civic];
+      const st = this.lastStats;
+      const plan = planCivic(m, t.civic, p.x, p.y, st?.year ?? 0, st?.difficulty === 'sandbox');
+      for (const pt of plan.tiles) tile(pt.x, pt.y, pt.ok && plan.ok ? good : bad);
+      if (spec?.radius && plan.tiles.length) {
+        // Coverage ring (approximate, on the ground plane).
+        const n = m.n;
+        const cxw = p.x + spec.size / 2, cyw = p.y + spec.size / 2;
+        const pts: number[] = [];
+        for (let i = 0; i <= 48; i++) {
+          const a = (i / 48) * Math.PI * 2;
+          const wx = cxw + Math.cos(a) * spec.radius, wy = cyw + Math.sin(a) * spec.radius;
+          const tx = Math.max(0, Math.min(n - 1, Math.floor(wx))), ty = Math.max(0, Math.min(n - 1, Math.floor(wy)));
+          const [cu, cv] = cornerToView(wx, wy, this.camera.rotation, n);
+          const c = tileCorners(m, tx, ty);
+          pts.push(isoX(cu, cv), isoY(cu, cv, Math.max(m.waterLevel, Math.min(c[0], c[1], c[2], c[3]))));
+        }
+        g.poly(pts, false).stroke({ color: 0xffffff, width: 2 / this.camera.zoom, alpha: 0.6 });
+      }
+      info(plan.ok && spec ? `${spec.name}: $${plan.cost.toLocaleString()} · upkeep $${spec.upkeep.toLocaleString()}/yr` : plan.reason ?? "Can't build here", !plan.ok);
       return;
     }
     if (t.id === 'bulldoze') {
       const x0 = d?.kind === 'bulldoze' ? d.x0 : p.x, y0 = d?.kind === 'bulldoze' ? d.y0 : p.y;
       const x1 = d?.kind === 'bulldoze' ? d.x1 : p.x, y1 = d?.kind === 'bulldoze' ? d.y1 : p.y;
       for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) tile(x, y, 0xff9040, 0.3);
-      const plan = planBulldoze(m, x0, y0, x1, y1, (id) => m.buildings.get(id)?.size ?? 1);
-      if (plan.ok) info(`Bulldoze $${plan.cost.toLocaleString()}`);
+      const under = this.world?.underground ?? false;
+      const plan = planBulldoze(m, x0, y0, x1, y1, (id) => m.buildings.get(id)?.size ?? 1, under ? 'underground' : 'surface');
+      if (plan.ok) info(`Bulldoze${under ? ' pipes/tunnels' : ''} $${plan.cost.toLocaleString()}`);
       return;
     }
     const rect = d && d.kind !== 'pan' && d.kind !== 'brush' ? d : { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
@@ -522,12 +582,34 @@ export class Game {
     this.camera.rotation = ((this.camera.rotation + dir + 4) & 3) as Rotation;
     rotationSig.value = this.camera.rotation;
     this.world.build(this.camera.rotation);
+    this.world.setUnderground(undergroundSig.value);
     if (center) this.centerOn(center.x, center.y);
     this.previewDirty = true;
   }
 
   setSpeed(speed: SpeedName): void {
     this.sim.setSpeed(speed);
+  }
+
+  /** Underground view: pipes, subway tunnels and water coverage. */
+  setUnderground(on: boolean): void {
+    undergroundSig.value = on;
+    this.world?.setUnderground(on);
+    this.previewDirty = true;
+  }
+
+  /** Show a data map overlay (null hides it). */
+  showDataMap(kind: DataMapKind | null): void {
+    dataMapSig.value = kind;
+    if (!kind) { this.world?.setDataMap(null); return; }
+    this.refreshDataMap();
+  }
+
+  private async refreshDataMap(): Promise<void> {
+    const kind = dataMapSig.value;
+    if (!kind) return;
+    const values = await this.sim.dataMap(kind);
+    if (dataMapSig.value === kind) this.world?.setDataMap(kind, values);
   }
 
   private resumeSpeed: SpeedName = 'medium';
@@ -607,6 +689,9 @@ export class Game {
 
 export function setTool(id: import('../ui/state').ToolId): void {
   tool.value = { ...tool.value, id };
+  // Pipes and subways are built in the underground view; surface tools switch back.
+  if (id === 'pipe' || id === 'subway') active?.setUnderground(true);
+  else if (id !== 'bulldoze' && id !== 'query' && id !== 'pan' && undergroundSig.value) active?.setUnderground(false);
   active?.previewDirtyMark();
 }
 

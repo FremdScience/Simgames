@@ -25,7 +25,10 @@ function post(msg: FromWorker, transfer: Transferable[] = []): void {
 }
 
 function deltaTransfers(d: WorldDelta): Transferable[] {
-  return [d.cornerIdx.buffer, d.cornerVal.buffer, d.tileIdx.buffer, d.trees.buffer, d.transport.buffer, d.zones.buffer, d.power.buffer, d.bldg.buffer];
+  const arrays = [d.cornerIdx, d.cornerVal, d.tileIdx, d.trees, d.transport, d.zones, d.power, d.bldg, d.pipes, d.rail, d.subway, d.highway, d.onramp, d.oneway];
+  if (d.traffic) arrays.push(d.traffic);
+  if (d.watered) arrays.push(d.watered);
+  return arrays.map((a) => a.buffer as ArrayBuffer);
 }
 
 function flush(forceStats = false): void {
@@ -39,7 +42,7 @@ function flush(forceStats = false): void {
   const stats = engine.stats(speed);
   const b = stats.budget;
   const key = `${stats.phase}|${stats.day}|${stats.funds}|${stats.population}|${stats.speed}|${stats.canUndo}|${stats.autosaveYears}`
-    + `|${b.tax.res},${b.tax.com},${b.tax.ind},${b.funding.roads},${b.funding.power}|${stats.loans.length}|${stats.pendingReward}`;
+    + `|${b.tax.res},${b.tax.com},${b.tax.ind}|${Object.values(b.funding).join(',')}|${stats.loans.length}|${stats.pendingReward}`;
   if (forceStats || key !== lastStatsKey) {
     lastStatsKey = key;
     post({ type: 'stats', stats });
@@ -54,7 +57,8 @@ function start(e: Engine, loaded: boolean): void {
   const world = e.worldInit();
   post(
     { type: 'ready', world, stats: e.stats(speed) },
-    [world.heights.buffer, world.trees.buffer, world.transport.buffer, world.zones.buffer, world.power.buffer, world.bldg.buffer],
+    [world.heights, world.trees, world.transport, world.zones, world.power, world.bldg, world.pipes, world.rail, world.subway,
+      world.highway, world.onramp, world.oneway, world.traffic, world.watered].map((a) => a.buffer as ArrayBuffer),
   );
   flush(true);
 }
@@ -86,6 +90,16 @@ ctx.onmessage = (ev: MessageEvent<ToWorker>) => {
         break;
       case 'query': {
         post({ type: 'queryResult', reqId: msg.reqId, result: engine ? engine.query(msg.x, msg.y) : null });
+        break;
+      }
+      case 'history': {
+        post({ type: 'history', reqId: msg.reqId, history: engine ? engine.state.history.slice() : [] });
+        break;
+      }
+      case 'dataMap': {
+        if (!engine) return;
+        const values = engine.dataMap(msg.map);
+        post({ type: 'dataMap', reqId: msg.reqId, map: msg.map, values }, [values.buffer]);
         break;
       }
       case 'snapshot': {

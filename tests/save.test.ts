@@ -5,6 +5,7 @@ import { serializeState, deserializeState } from '../src/save/serialize';
 import { encodeSaveFile, decodeSaveFile } from '../src/save/format';
 import { runMigrations, SaveVersionError, SAVE_VERSION } from '../src/save/migrations';
 import { params } from './helpers';
+import { BALANCE } from '../src/config/balance';
 
 function stateHash(e: Engine): string {
   const s = e.syncState();
@@ -48,6 +49,9 @@ describe('save round-trip', () => {
       for (let i = 0; i < 400; i++) e.tick();
       e.apply({ type: 'plop', zone: 'ind', density: 3, x: 60, y: 31, size: 3 });
       e.apply({ type: 'trees', op: 'add', x: 70, y: 70, radius: 3 });
+      e.apply({ type: 'civic', kind: 'water-tower', x: 20, y: 31 });
+      e.apply({ type: 'underground', layer: 'pipes', x0: 5, y0: 32, x1: 40, y1: 32 });
+      e.apply({ type: 'civic', kind: 'police', x: 25, y: 31 });
       for (let i = 0; i < 400; i++) e.tick();
     };
     cont(a);
@@ -85,9 +89,23 @@ describe('migrations', () => {
     expect(e.state.power.length).toBe(e.state.n * e.state.n);
   });
 
+  it('v2 saves migrate: new layers, department funding and a water grace period', async () => {
+    const bytes = new Uint8Array(Buffer.from(readFileSync(new URL('./fixtures/v2-small-city.simbuilder.b64', import.meta.url), 'utf8'), 'base64'));
+    const save = await decodeSaveFile(bytes);
+    const e = new Engine(deserializeState(save));
+    const s = e.state;
+    expect(s.pipes.length).toBe(s.n * s.n);
+    expect(s.watered.length).toBe(s.n * s.n);
+    expect(s.budget.funding.police).toBe(100);
+    expect(s.lastReport.transit).toBe(0);
+    if (s.phase !== 'terraform') expect(s.goal.waterGraceMonths).toBe(BALANCE.services.waterGraceMonths);
+    for (let i = 0; i < 90; i++) e.tick();
+    expect(Number.isFinite(s.stats.crime)).toBe(true);
+  });
+
   it('every committed fixture save still loads', async () => {
     // Fixtures are stored base64-encoded (text) copies of real .simbuilder files.
-    const fixtures = ['v1-small-city.simbuilder.b64', 'v2-small-city.simbuilder.b64'];
+    const fixtures = ['v1-small-city.simbuilder.b64', 'v2-small-city.simbuilder.b64', 'v3-small-city.simbuilder.b64'];
     for (const f of fixtures) {
       const bytes = new Uint8Array(Buffer.from(readFileSync(new URL(`./fixtures/${f}`, import.meta.url), 'utf8'), 'base64'));
       const save = await decodeSaveFile(bytes);

@@ -1,10 +1,20 @@
-import { BALANCE } from '../../config/balance';
+import { BALANCE, type Dept } from '../../config/balance';
 import { active } from '../../game/game';
 import type { ZoneKind } from '../../shared/types';
 import { money } from '../hud/Hud';
 import { dialog, stats } from '../state';
 
 const ZONE_NAMES: Record<ZoneKind, string> = { res: 'Residential', com: 'Commercial', ind: 'Industrial' };
+const DEPTS = Object.keys(BALANCE.services.depts) as Dept[];
+const DEPT_HINT: Record<Dept, string> = {
+  police: 'Less funding shrinks police coverage and jail space.',
+  fire: 'Less funding shrinks fire coverage.',
+  health: 'Less funding shrinks clinic and hospital coverage.',
+  education: 'Less funding weakens schools, so education falls.',
+  parks: 'Underfunded parks add less land value and approval.',
+  utilities: 'Underfunded pumps and dumps handle less water and garbage.',
+  transit: 'Underfunded transit carries fewer riders.',
+};
 
 export function BudgetWindow() {
   const s = stats.value;
@@ -12,14 +22,15 @@ export function BudgetWindow() {
   if (!s) return null;
   const r = s.report;
   const income = r.resTax + r.comTax + r.indTax;
-  const expenses = r.roads + r.power + r.loans;
+  const expenses = r.roads + r.power + r.loans + DEPTS.reduce((a, d) => a + r[d], 0);
   const net = income - expenses;
   const send = (cmd: Parameters<NonNullable<typeof active>['command']>[0]) => active?.command(cmd);
   const sandbox = s.difficulty === 'sandbox';
   const biggest = [
     ['Residential taxes', r.resTax], ['Commercial taxes', r.comTax], ['Industrial taxes', r.indTax],
   ].sort((a, b) => (b[1] as number) - (a[1] as number))[0];
-  const costliest = [['Road upkeep', r.roads], ['Power plants', r.power], ['Loan payments', r.loans]].sort((a, b) => (b[1] as number) - (a[1] as number))[0];
+  const costliest = [['Road upkeep', r.roads], ['Power plants', r.power], ['Loan payments', r.loans], ...DEPTS.map((d) => [BALANCE.services.depts[d], r[d]])]
+    .sort((a, b) => (b[1] as number) - (a[1] as number))[0];
   const row = (label: string, v: number, neg = false) => (
     <tr><td>{label}</td><td class={`num ${neg && v > 0 ? 'negv' : ''}`}>{neg && v > 0 ? '-' : ''}{money(v)}</td><td class="num muted">{neg && v > 0 ? '-' : ''}{money(v * 12)}</td></tr>
   );
@@ -40,6 +51,7 @@ export function BudgetWindow() {
                   <tr class="sum"><td>Income</td><td class="num">{money(income)}</td><td class="num muted">{money(income * 12)}</td></tr>
                   {row('Road upkeep', r.roads, true)}
                   {row('Power plants', r.power, true)}
+                  {DEPTS.filter((d) => r[d] > 0).map((d) => row(BALANCE.services.depts[d], r[d], true))}
                   {row('Loan payments', r.loans, true)}
                   <tr class="sum"><td>Running costs</td><td class="num negv">-{money(expenses)}</td><td class="num muted">-{money(expenses * 12)}</td></tr>
                   <tr class="sum big"><td>Net</td><td class={`num ${net < 0 ? 'negv' : 'posv'}`}>{net >= 0 ? '+' : ''}{money(net)}</td><td class="num muted">{net >= 0 ? '+' : ''}{money(net * 12)}</td></tr>
@@ -63,15 +75,15 @@ export function BudgetWindow() {
               ))}
               <p class="muted" style={{ fontSize: 11, marginTop: 0 }}>Above {BALANCE.demand.neutralTax}% slows growth and hurts approval; below boosts both but earns less.</p>
               <h3>Funding</h3>
-              {(['roads', 'power'] as const).map((d) => (
-                <label class="row">
-                  <span>{d === 'roads' ? 'Roads' : 'Power plants'}</span>
+              {(['roads', 'power', ...DEPTS] as const).map((d) => (
+                <label class="row" title={d === 'roads' ? 'Underfunded roads annoy citizens.' : d === 'power' ? 'Underfunded plants produce less power.' : DEPT_HINT[d as Dept]}>
+                  <span>{d === 'roads' ? 'Roads' : d === 'power' ? 'Power plants' : BALANCE.services.depts[d as Dept]}</span>
                   <input type="range" min={0} max={120} step={5} value={s.budget.funding[d]}
                     onInput={(e) => send({ type: 'setFunding', dept: d, pct: +e.currentTarget.value })} />
                   <span class="taxv">{s.budget.funding[d]}%</span>
                 </label>
               ))}
-              <p class="muted" style={{ fontSize: 11, marginTop: 0 }}>Underfunded plants produce less power; underfunded roads annoy citizens.</p>
+              <p class="muted" style={{ fontSize: 11, marginTop: 0 }}>Hover a department to see what cutting it does. Above 100% gives a small boost.</p>
             </div>
           </div>
           {!sandbox && (

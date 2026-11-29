@@ -2,6 +2,7 @@
 import type { Rng } from '../shared/rng';
 import type { GameEvent } from '../shared/protocol';
 import type { Building, GameMessage, ZoneKind } from '../shared/types';
+import type { CoverageMaps } from './services';
 import type { CityState } from './state';
 
 export interface SimCtx {
@@ -11,6 +12,10 @@ export interface SimCtx {
   roadDist: Uint8Array;
   /** 1 where a tile currently receives power. */
   poweredTiles: Uint8Array;
+  /** 1 where a tile currently receives water. */
+  wateredTiles: Uint8Array;
+  /** Last month's service coverage (null before the first month). */
+  coverage: CoverageMaps | null;
   underConstruction: Set<number>;
   demandWhy: Record<ZoneKind, string[]>;
   markPowerDirty(): void;

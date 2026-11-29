@@ -97,3 +97,43 @@ browser), this log records what SimBuilder does and why.
 - **Getting-started tips** appear once each in the ticker (road → zones → power → connect → commercial demand →
   plant capacity → budget). A fuller tutorial is Phase 6.
 - The Phase 1A "Preview buildings" tool is now Sandbox-only ("Place any building").
+
+## Phases 2 and 3 (utilities, services, transportation)
+
+Where SC3000 was unclear, these choices aim for the most fun and readable game:
+
+- **Water.** Medium and dense buildings need water; light ones don't. Without water a medium or dense zone still grows,
+  but only small houses, and they redevelop at full density once water arrives (SC3000 behaves similarly and it keeps
+  early cities moving). Pumps need power and pump twice as much next to water; pipes serve everything within 4 tiles.
+  Shortages hit buildings farthest (by pipe distance) from the pumps first.
+- **Old saves get a grace period.** Cities from Phase 1B have 24 months before buildings need water, with a warning
+  six months before it ends, so loading an old save doesn't empty every apartment block overnight.
+- **Garbage and crime grow with the city.** Garbage backlog and crime only reach full strength at about 2,500 and
+  8,000 residents, so a village isn't punished for not having a landfill or police on day one.
+- **Police stations hold a few prisoners** (50 per station, 150 per HQ), so small towns don't need a jail; big cities do.
+- **Services need power** (except parks, bus stops and landfills). Unpowered services work at 30%.
+- **Education cleans up industry.** A well-educated city attracts high-tech industry, cutting industrial pollution by
+  up to half, and makes commerce more attractive.
+- **Ports.** Industry beyond ~2,500 jobs needs a seaport **or a freight rail yard**, so landlocked maps aren't stuck.
+  Commerce beyond ~2,500 jobs needs an airport and beyond ~12,000 an international airport.
+- **Traffic is simulated, but monthly.** Every occupied home sends its workers along the cheapest route (streets slow,
+  avenues and highways fast, last month's congestion slows things down) to the nearest jobs with room. Transit riders
+  between two connected stations leave the roads; bus riders take far less space. The whole month is computed in one
+  batch at month end so a loaded game continues exactly like an unsaved one.
+- **Commuting matters.** Homes that can't reach jobs, or have very long commutes, lose appeal; shops and factories
+  only fill as far as workers can reach them.
+- **Vehicles are decoration.** Moving cars, trucks, buses and trains follow the road and rail networks in numbers that
+  match the simulated congestion, but they never affect the simulation.
+- **Bridges** are built automatically when a road, rail or highway is dragged straight across water. They must start
+  and end on land and can't turn on water; they cost 4× (highways 2×, since they're elevated anyway).
+- **Highways** are elevated and pass over roads, rail and rivers, but not over zoned land or buildings. They connect to
+  roads only through on-ramps. Locked until 1930.
+- **One-way roads** take the direction of the drag; dragging the other way over them flips them.
+- **Upgrading roads**: dragging a road type along an existing road replaces it (pay the new price); crossing it doesn't.
+- **Tunnels are deferred.** Terrain here is never steeper than one level per tile and roads follow any slope, so a
+  tunnel is never needed to get somewhere. Subways are the only underground transport for now.
+- **Traffic pollution** is mild (congested roads add a little smog) so dense road grids don't poison whole cities.
+- **Data maps** draw over the city with buildings faded back; land value and density are stretched to the city's own
+  range so differences are easy to see.
+- **Department budgets.** Each department has a funding slider (0–120%). Less funding shrinks coverage radius and
+  strength; above 100% gives a small boost.

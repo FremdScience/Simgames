@@ -9,7 +9,7 @@
 import { BALANCE } from '../config/balance';
 import { decodeTA, encodeTA } from './codec';
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 export type Migration = (save: any) => any;
 
@@ -58,6 +58,28 @@ export const MIGRATIONS: Record<number, Migration> = {
     s.report = { ...empty };
     s.lastReport = { ...empty };
     s.tipsShown = 0;
+    return save;
+  },
+  /**
+   * v2 (Phase 1B) -> v3 (Phases 2-3): adds pipes, rail, subway, highway, on-ramp, one-way, traffic and
+   * crime layers, department funding, new stats and report categories. Existing cities get a water
+   * grace period so medium/dense buildings don't empty out the moment water arrives.
+   */
+  2: (save) => {
+    const s = save.state;
+    const n: number = s.n;
+    for (const l of ['pipes', 'rail', 'subway', 'highway', 'onramp', 'oneway', 'traffic', 'crime', 'watered']) s[l] = encodeTA(new Uint8Array(n * n));
+    const f = s.budget.funding;
+    for (const d of ['police', 'fire', 'health', 'education', 'parks', 'utilities', 'transit']) f[d] = f[d] ?? 100;
+    Object.assign(s.stats, {
+      crime: 0, fireRisk: 0, health: 50, education: 20, lifeExpectancy: 60, waterSupply: 0, waterDemand: 0, waterTreated: 0, dry: 0,
+      garbageMade: 0, garbageCapacity: 0, garbageBacklog: 0, traffic: 0, commute: 0, transitRiders: 0, inmates: 0,
+      jailCapacity: 0, hasSeaport: false, airport: 0,
+    });
+    for (const r of [s.report, s.lastReport]) {
+      for (const k of ['police', 'fire', 'health', 'education', 'parks', 'utilities', 'transit']) r[k] = r[k] ?? 0;
+    }
+    s.goal.waterGraceMonths = s.phase === 'terraform' ? 0 : BALANCE.services.waterGraceMonths;
     return save;
   },
 };

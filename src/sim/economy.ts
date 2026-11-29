@@ -3,7 +3,8 @@ import { BALANCE } from '../config/balance';
 import type { ZoneKind } from '../shared/types';
 import type { SimCtx } from './ctx';
 import { plantOutput } from './power';
-import type { CityState } from './state';
+import { civicUpkeep } from './services';
+import { type CityState, emptyReport, reportIncome, reportUpkeep } from './state';
 
 const STAGES = BALANCE.zones.constructionStages;
 
@@ -76,6 +77,30 @@ export function updateDemand(ctx: SimCtx, c: Census): void {
   // Pollution scares residents away.
   const pp = s.stats.avgPollution / 255;
   if (pp > 0.05) { next.res -= pp * 0.8; add('res', -pp * 0.8, 'Pollution near homes'); }
+  // City services and problems (Phase 2/3).
+  const E = BALANCE.services.effects;
+  const TR = BALANCE.transport;
+  const st = s.stats;
+  const crimeF = Math.min(1.5, st.crime / 128);
+  if (crimeF > 0.1) {
+    next.res -= crimeF * E.demandCrime; add('res', -crimeF * E.demandCrime, 'Crime');
+    next.com -= crimeF * E.demandCrime * 0.5; add('com', -crimeF * E.demandCrime * 0.5, 'Crime scares shoppers away');
+  }
+  const garbageF = garbageProblem(s);
+  if (garbageF > 0.05) { next.res -= garbageF * E.demandGarbage; add('res', -garbageF * E.demandGarbage, 'Garbage piling up'); }
+  if (st.commute > E.commuteOk) {
+    const cf = Math.min(1, (st.commute - E.commuteOk) / 50);
+    next.res -= cf * E.demandCommute; add('res', -cf * E.demandCommute, 'Long commutes (traffic)');
+  }
+  const dryF = Math.min(1, st.dry / Math.max(1, s.buildings.size) * 3);
+  if (dryF > 0.02) {
+    for (const z of ['res', 'com', 'ind'] as ZoneKind[]) { next[z] -= dryF * E.demandDry; add(z, -dryF * E.demandDry, 'Water shortage'); }
+  }
+  const edu = (st.education / 100) * E.demandEducationCom;
+  next.com += edu; add('com', edu, 'Educated workers attract offices');
+  if (c.indJobs > TR.portThreshold && !st.hasSeaport) { next.ind += E.demandNoPort; add('ind', E.demandNoPort, 'Big industry needs a seaport or freight rail yard'); }
+  if (c.comJobs > TR.airportThreshold && st.airport < 1) { next.com += E.demandNoPort; add('com', E.demandNoPort, 'Big business needs an airport'); }
+  else if (c.comJobs > TR.largeAirportThreshold && st.airport < 2) { next.com += E.demandNoPort; add('com', E.demandNoPort, 'Business needs an international airport'); }
   // Blackouts hurt everyone.
   const total = s.buildings.size || 1;
   const dark = s.stats.unpowered / total;
@@ -96,8 +121,22 @@ export function updateDemand(ctx: SimCtx, c: Census): void {
   s.stats.unemployment = s.stats.workforce > 0 ? Math.max(0, (s.stats.workforce - filled) / s.stats.workforce) : 0;
 }
 
+/** How badly uncollected garbage bothers people (0..1), growing with city size. */
+export function garbageProblem(s: CityState): number {
+  const st = s.stats;
+  if (st.garbageMade <= 0) return 0;
+  return Math.min(1, st.garbageBacklog / (st.garbageMade * 3)) * Math.min(1, st.population / BALANCE.services.effects.garbageFullPop);
+}
+
+/** Yearly upkeep of networks (roads and highways; rail and subway; water pipes). */
+export interface InfraUpkeep {
+  roads: number;
+  transit: number;
+  utilities: number;
+}
+
 /** Monthly taxes, upkeep and loan payments. */
-export function monthlyBudget(ctx: SimCtx, roadCount: number): void {
+export function monthlyBudget(ctx: SimCtx, infra: InfraUpkeep): void {
   const s = ctx.state;
   const T = BALANCE.taxes;
   const r = s.report;
@@ -112,10 +151,15 @@ export function monthlyBudget(ctx: SimCtx, roadCount: number): void {
     else if (b.zone === 'com') r.comTax += amount * s.budget.tax.com * T.perComJob;
     else r.indTax += amount * s.budget.tax.ind * T.perIndJob;
   }
-  r.roads += (roadCount * BALANCE.maintenance.roadPerTilePerYear / 12) * (s.budget.funding.roads / 100);
+  const f = s.budget.funding;
+  r.roads += (infra.roads / 12) * (f.roads / 100);
+  r.transit += (infra.transit / 12) * (f.transit / 100);
+  r.utilities += (infra.utilities / 12) * (f.utilities / 100);
   for (const b of s.buildings.values()) {
-    if (b.plant) r.power += (BALANCE.power.plants[b.plant].upkeep / 12) * (s.budget.funding.power / 100);
+    if (b.plant) r.power += (BALANCE.power.plants[b.plant].upkeep / 12) * (f.power / 100);
   }
+  const civ = civicUpkeep(s);
+  for (const d of Object.keys(civ) as (keyof typeof civ)[]) r[d] += civ[d];
   // Loans.
   for (const loan of s.loans) {
     const interest = loan.remaining * loan.rate / 12;
@@ -129,15 +173,15 @@ export function monthlyBudget(ctx: SimCtx, roadCount: number): void {
     s.loans = s.loans.filter((l) => !paidOff.includes(l));
     ctx.message('success', paidOff.length === 1 ? 'A city loan has been paid off.' : `${paidOff.length} city loans have been paid off.`);
   }
-  const income = r.resTax + r.comTax + r.indTax;
-  const upkeep = r.roads + r.power + r.loans;
+  const income = reportIncome(r);
+  const upkeep = reportUpkeep(r);
   if (!sandbox) s.funds += income - upkeep;
   s.funds = Math.round(s.funds * 100) / 100;
   s.month.income += income;
   s.month.expenses += upkeep;
   for (const k of Object.keys(r) as (keyof typeof r)[]) r[k] = Math.round(r[k]);
   s.lastReport = { ...r };
-  s.report = { resTax: 0, comTax: 0, indTax: 0, roads: 0, power: 0, loans: 0, construction: 0 };
+  s.report = emptyReport();
 }
 
 export function loanPayment(principal: number, rate: number, months: number): number {
@@ -170,7 +214,7 @@ export function updateApproval(ctx: SimCtx, popYearAgo: number): void {
   const tax = (s.budget.tax.res + s.budget.tax.com + s.budget.tax.ind) / 3;
   let target = A.start + (BALANCE.demand.neutralTax - tax) * A.taxWeight;
   target -= s.stats.unemployment * A.unemploymentWeight;
-  target -= s.stats.avgPollution * A.pollutionWeight;
+  target -= Math.min(A.maxPollutionPenalty, s.stats.avgPollution * A.pollutionWeight);
   const total = Math.max(1, s.buildings.size);
   target -= (s.stats.unpowered / total) * A.blackoutWeight;
   const ml = Math.max(1, maxLoans(s));
@@ -178,6 +222,17 @@ export function updateApproval(ctx: SimCtx, popYearAgo: number): void {
   if (s.funds < 0) target -= 10;
   if (s.stats.population > popYearAgo * 1.02 && s.stats.population > 200) target += A.growthBonus;
   if (s.budget.funding.roads < 80) target -= (80 - s.budget.funding.roads) * 0.15;
+  // Services and city problems.
+  const E = BALANCE.services.effects;
+  const st = s.stats;
+  if (st.population > 0) {
+    target -= Math.min(1.5, st.crime / 128) * E.approvalCrime;
+    target -= garbageProblem(s) * E.approvalGarbage;
+    if (st.commute > E.commuteOk) target -= Math.min(1, (st.commute - E.commuteOk) / 50) * E.approvalCommute;
+    target -= Math.min(1, (st.dry / Math.max(1, s.buildings.size)) * 3) * E.approvalDry;
+    target += ((st.health - 50) / 50) * E.approvalHealth;
+    target += ctx.coverage?.approvalBonus ?? 0;
+  }
   target = Math.max(0, Math.min(100, target));
   s.approval = Math.round((s.approval + (target - s.approval) * A.smoothing) * 10) / 10;
 }

@@ -20,6 +20,11 @@ function starterTown(over = {}) {
   expect(e.apply({ type: 'plant', kind: 'coal', x: 50, y: 40 }).ok).toBe(true);
   // Line from the plant across the road into the industrial zone.
   expect(e.apply({ type: 'powerLine', x0: 51, y0: 39, x1: 51, y1: 29 }).ok).toBe(true);
+  // Water for the medium-density homes: a pump powered through the zone beside it, and a pipe.
+  expect(e.apply({ type: 'civic', kind: 'water-pump', x: 12, y: 35 }).ok).toBe(true);
+  expect(e.apply({ type: 'underground', layer: 'pipes', x0: 6, y0: 36, x1: 24, y1: 36 }).ok).toBe(true);
+  // And somewhere for the garbage to go, downwind of everything.
+  expect(e.apply({ type: 'civic', kind: 'landfill', x: 58, y: 54 }).ok).toBe(true);
   return e;
 }
 

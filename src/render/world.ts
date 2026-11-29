@@ -13,7 +13,8 @@ import { BALANCE } from '../config/balance';
 import { HALF_H, HALF_W, STEP_H, isoX, isoY, tileToView, viewToCorner } from '../shared/geom';
 import { hash2 } from '../shared/rng';
 import { cornerIndex, isWaterTile, tileCorners } from '../shared/terrain';
-import { DIR_DX, DIR_DY, dirFromView } from '../shared/geom';
+import { DIR_DX, DIR_DY, dirFromView, dirToView } from '../shared/geom';
+import type { DataMapKind } from '../shared/protocol';
 import type { Building, Rotation } from '../shared/types';
 import type { AtlasEntry } from './atlas';
 import type { CityView } from './cityView';
@@ -22,9 +23,10 @@ import { variantIndex } from './foundry/buildings';
 import { TREE_VARIANTS } from './foundry/trees';
 import type { SpriteStore } from './spriteStore';
 import {
-  isHalfWater, roadViewMask, terrainMatFor, terrainVariant, viewLowMask, viewSlope,
+  isHalfWater, layerViewMask, roadViewMask, terrainMatFor, terrainVariant, viewLowMask, viewSlope,
   waterDepth, waterNoFoamMask,
 } from './tileStyle';
+import { dataMapColor } from './overlays';
 
 const C = 16; // chunk size in tiles
 const STAGES = BALANCE.zones.constructionStages;
@@ -39,6 +41,15 @@ export class WorldRenderer {
   readonly overlay = new Container();
   private iconLayer = new Container();
   private bolts = new Map<number, Sprite>();
+  private drops = new Map<number, Sprite>();
+  /** Underground view: pipes, subway tunnels and water coverage drawn over dimmed ground. */
+  private underLayer = new Graphics();
+  private dataLayer = new Graphics();
+  /** Moving vehicles: ground level (under buildings) and elevated (highways, bridges). */
+  readonly vehicleLayer = new Container();
+  readonly vehicleTopLayer = new Container();
+  underground = false;
+  private dataMap: { kind: DataMapKind; values: Uint8Array } | null = null;
   private blink = 0;
   private skirt = new Graphics();
   private groundLayer = new Container();
@@ -52,6 +63,9 @@ export class WorldRenderer {
   private decalS: (Sprite | null)[] = [];
   private treeS: (Sprite | null)[] = [];
   private lineS: (Sprite | null)[] = [];
+  private bridgeS: (Sprite | null)[] = [];
+  private hwS: (Sprite | null)[] = [];
+  private rampS: (Sprite | null)[] = [];
   private bSprites = new Map<number, Sprite[]>();
   private waiting = new Map<string, Set<number>>();
   private waitingB = new Map<string, Set<number>>();
@@ -60,7 +74,7 @@ export class WorldRenderer {
   maxGroundRes = 2;
 
   constructor(private view: CityView, private store: SpriteStore) {
-    this.root.addChild(this.skirt, this.groundLayer, this.objectLayer, this.iconLayer, this.overlay);
+    this.root.addChild(this.skirt, this.groundLayer, this.vehicleLayer, this.objectLayer, this.vehicleTopLayer, this.dataLayer, this.underLayer, this.iconLayer, this.overlay);
   }
 
   get n(): number {
@@ -78,6 +92,8 @@ export class WorldRenderer {
     this.bSprites.clear();
     for (const b of this.bolts.values()) b.destroy();
     this.bolts.clear();
+    for (const b of this.drops.values()) b.destroy();
+    this.drops.clear();
     this.waiting.clear();
     this.waitingB.clear();
     this.refreshQueue = [];
@@ -103,9 +119,18 @@ export class WorldRenderer {
     this.decalS = new Array(n * n).fill(null);
     this.treeS = new Array(n * n).fill(null);
     this.lineS = new Array(n * n).fill(null);
+    this.bridgeS = new Array(n * n).fill(null);
+    this.hwS = new Array(n * n).fill(null);
+    this.rampS = new Array(n * n).fill(null);
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) this.updateTile(x, y);
     for (const b of this.view.buildings.values()) this.addBuilding(b);
     this.drawSkirt();
+    this.drawUnderground();
+    this.drawDataMap();
+  }
+
+  get rot(): Rotation {
+    return this.rotation;
   }
 
   private chunkIndex(u: number, v: number): number {
@@ -202,7 +227,13 @@ export class WorldRenderer {
     } else {
       out.push({ kind: 'terrain', key: `t|${bits}|${terrainMatFor(m, x, y)}|${terrainVariant(x, y)}` });
       const ti = y * m.n + x;
-      if (m.transport[ti]) out.push({ kind: 'decal', key: `r|${roadViewMask(m, x, y, r)}|${bits}` });
+      if (m.transport[ti]) {
+        const code = m.transport[ti];
+        const arrow = code === 4 ? dirToView(m.oneway[ti], r) : -1;
+        let rail = 0;
+        if (m.rail[ti]) rail = (layerViewMask(m.rail, m, x, y, r) & 0b1010) !== 0 ? 1 : 2;
+        out.push({ kind: 'decal', key: `r|${roadViewMask(m, x, y, r)}|${bits}|${code}|${arrow}|${rail}` });
+      } else if (m.rail[ti]) out.push({ kind: 'decal', key: `rl|${layerViewMask(m.rail, m, x, y, r)}|${bits}` });
       else if (m.zones[ti] && !m.bldg[ti]) out.push({ kind: 'decal', key: `z|${m.zones[ti]}|${bits}` });
     }
     return out;
@@ -245,6 +276,48 @@ export class WorldRenderer {
     if (!hasDecal) this.hide(this.decalS, vi);
     this.updateTree(x, y, u, v, vi, min);
     this.updateLine(x, y, u, v, vi, min);
+    this.updateNetworkObjects(x, y, u, v, vi, min);
+  }
+
+  /** Bridges over water, elevated highways and on-ramps. */
+  private updateNetworkObjects(x: number, y: number, u: number, v: number, vi: number, min: number): void {
+    const m = this.view;
+    const n = m.n;
+    const r = this.rotation;
+    const ti = y * n + x;
+    const chunk = this.chunkObj[this.chunkIndex(u, v)];
+    const water = isWaterTile(m, x, y);
+    // Bridge deck.
+    if (water && (m.transport[ti] || m.rail[ti])) {
+      const layer = m.transport[ti] ? m.transport : m.rail;
+      const axis = (layerViewMask(layer, m, x, y, r) & 0b1010) !== 0 ? 1 : 2;
+      const key = `bd|${m.transport[ti] || 9}|${axis}`;
+      const e = this.fetch(this.waiting, key, this.store.objRes, ti);
+      this.placeSprite(this.bridgeS, vi, e, chunk, isoX(u, v), isoY(u, v, m.waterLevel), (u + v) * 8 + 1);
+    } else this.hide(this.bridgeS, vi);
+    // Elevated highway.
+    if (m.highway[ti]) {
+      const mask = layerViewMask(m.highway, m, x, y, r);
+      const bits = water ? 0 : viewSlope(m, x, y, r).bits;
+      const base = water ? m.waterLevel : min;
+      const pillar = !m.transport[ti] && !m.rail[ti];
+      const e = this.fetch(this.waiting, `hw|${mask}|${bits}|${pillar ? 1 : 0}`, this.store.objRes, ti);
+      this.placeSprite(this.hwS, vi, e, chunk, isoX(u, v), isoY(u, v, base), (u + v) * 8 + 3);
+    } else this.hide(this.hwS, vi);
+    // On-ramp: climbs toward a neighboring highway tile.
+    let rampDir = -1;
+    if (m.onramp[ti] && m.transport[ti]) {
+      for (let vd = 0; vd < 4 && rampDir < 0; vd++) {
+        const d = dirFromView(vd, r);
+        const nx = x + DIR_DX[d], ny = y + DIR_DY[d];
+        if (nx >= 0 && ny >= 0 && nx < n && ny < n && m.highway[ny * n + nx]) rampDir = vd;
+      }
+    }
+    if (rampDir >= 0) {
+      const { bits } = viewSlope(m, x, y, r);
+      const e = this.fetch(this.waiting, `or|${rampDir}|${bits}`, this.store.objRes, ti);
+      this.placeSprite(this.rampS, vi, e, chunk, isoX(u, v), isoY(u, v, min), (u + v) * 8 + 2);
+    } else this.hide(this.rampS, vi);
   }
 
   /** Power line pylon + wires toward neighboring lines and plants. */
@@ -277,7 +350,7 @@ export class WorldRenderer {
     const m = this.view;
     const ti = y * m.n + x;
     const d = m.trees[ti];
-    if (!d || m.transport[ti] || m.bldg[ti] || isWaterTile(m, x, y)) {
+    if (!d || m.transport[ti] || m.rail[ti] || m.bldg[ti] || isWaterTile(m, x, y)) {
       this.hide(this.treeS, vi);
       return;
     }
@@ -354,6 +427,30 @@ export class WorldRenderer {
       sprites.push(sp);
     }
     this.updateBolt(b, top + 6);
+    this.updateDrop(b, top + 6);
+  }
+
+  /** Blinking water drop over finished medium/dense buildings without water. */
+  private updateDrop(b: Building, topY?: number): void {
+    const needs = b.water === false && b.density >= 2 && b.powered && !b.abandoned && b.stage >= STAGES && b.zone !== 'civic';
+    const cur = this.drops.get(b.id);
+    if (!needs) {
+      if (cur) { cur.destroy(); this.drops.delete(b.id); }
+      return;
+    }
+    const e = this.store.request('icon|drop', 2, () => { const bb = this.view.buildings.get(b.id); if (bb) this.updateDrop(bb); });
+    if (!e) return;
+    const n = this.n;
+    const [ua, va] = tileToView(b.x, b.y, this.rotation, n);
+    const [ub, vb] = tileToView(b.x + b.size - 1, b.y + b.size - 1, this.rotation, n);
+    const u0 = Math.min(ua, ub), v0 = Math.min(va, vb);
+    const cx = isoX(u0 + b.size / 2, v0 + b.size / 2);
+    const y = topY ?? isoY(u0 + b.size / 2, v0 + b.size / 2, b.baseHeight) - 30;
+    const sp = cur ?? new Sprite(e.texture);
+    if (!cur) { this.iconLayer.addChild(sp); this.drops.set(b.id, sp); }
+    const k = 1 / e.res;
+    sp.scale.set(k);
+    sp.position.set(cx - e.ox * k, y - e.oy * k);
   }
 
   /** Flashing bolt over finished buildings that have no power. */
@@ -382,6 +479,8 @@ export class WorldRenderer {
   removeBuilding(b: Building): void {
     const bolt = this.bolts.get(b.id);
     if (bolt) { bolt.destroy(); this.bolts.delete(b.id); }
+    const drop = this.drops.get(b.id);
+    if (drop) { drop.destroy(); this.drops.delete(b.id); }
     const sprites = this.bSprites.get(b.id);
     if (!sprites) return;
     for (const s of sprites) s.destroy();
@@ -389,8 +488,9 @@ export class WorldRenderer {
   }
 
   /** Apply changes from a delta. */
-  applyChanges(tiles: Set<number>, added: Building[], removed: Building[], updated: Building[] = []): void {
+  applyChanges(tiles: Set<number>, added: Building[], removed: Building[], updated: Building[] = [], watered = false): void {
     const n = this.n;
+    if (this.underground && (watered || tiles.size || added.length || removed.length)) this.underDirty = true;
     for (const b of removed) this.removeBuilding(b);
     for (const b of updated) { this.removeBuilding(b); this.addBuilding(b); }
     let edge = false;
@@ -401,6 +501,126 @@ export class WorldRenderer {
     }
     for (const b of added) this.addBuilding(b);
     if (edge) this.drawSkirt();
+  }
+
+  // ------------------------------------------------------ underground view
+
+  private underDirty = false;
+
+  /** Toggle the underground view (pipes, subway, water coverage). */
+  setUnderground(on: boolean): void {
+    this.underground = on;
+    this.objectLayer.visible = !on;
+    this.vehicleLayer.visible = !on;
+    this.vehicleTopLayer.visible = !on;
+    this.groundLayer.alpha = on ? 0.35 : 1;
+    this.drawUnderground();
+  }
+
+  /** Corner-accurate screen polygon for a tile (inset 0..0.5). */
+  private tilePoly(x: number, y: number, inset = 0): number[] {
+    const m = this.view;
+    const n = m.n;
+    const r = this.rotation;
+    const [u, v] = tileToView(x, y, r, n);
+    const pts: number[] = [];
+    const cs: [number, number][] = [[u, v], [u + 1, v], [u + 1, v + 1], [u, v + 1]];
+    for (const [cu, cv] of cs) {
+      const [cx, cy] = viewToCorner(cu, cv, r, n);
+      const h = Math.max(m.waterLevel, m.heights[cornerIndex(n, cx, cy)]);
+      const iu = cu + (cu === u ? inset : -inset), iv = cv + (cv === v ? inset : -inset);
+      pts.push(isoX(iu, iv), isoY(iu, iv, h));
+    }
+    return pts;
+  }
+
+  /** Screen point at a tile's center (surface height). */
+  tileCenter(x: number, y: number, lift = 0): [number, number] {
+    const m = this.view;
+    const [u, v] = tileToView(x, y, this.rotation, m.n);
+    const c = tileCorners(m, x, y);
+    const h = Math.max(m.waterLevel, (c[0] + c[1] + c[2] + c[3]) / 4);
+    return [isoX(u + 0.5, v + 0.5), isoY(u + 0.5, v + 0.5, h) - lift];
+  }
+
+  drawUnderground(): void {
+    const g = this.underLayer;
+    g.clear();
+    this.underDirty = false;
+    if (!this.underground) return;
+    const m = this.view;
+    const n = m.n;
+    // Water coverage.
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const ti = y * n + x;
+      if (m.watered[ti]) g.poly(this.tilePoly(x, y)).fill({ color: 0x3aa0ff, alpha: 0.18 });
+    }
+    // Pipes (blue) and subway tunnels (orange): center-to-center segments.
+    const drawNet = (layer: Uint8Array, color: number, width: number, lift: number) => {
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const ti = y * n + x;
+        if (!layer[ti]) continue;
+        const [ax, ay] = this.tileCenter(x, y, lift);
+        let any = false;
+        for (const [dx, dy] of [[1, 0], [0, 1]]) {
+          const nx = x + dx, ny = y + dy;
+          if (nx >= n || ny >= n || !layer[ny * n + nx]) continue;
+          const [bx, by] = this.tileCenter(nx, ny, lift);
+          g.moveTo(ax, ay).lineTo(bx, by).stroke({ color, width, alpha: 0.95 });
+          any = true;
+        }
+        if (!any || x === 0 || y === 0) g.circle(ax, ay, width * 0.6).fill({ color, alpha: 0.95 });
+      }
+    };
+    drawNet(m.pipes, 0x39b4ff, 3, 0);
+    drawNet(m.subway, 0xff8a2a, 5, 2);
+    // Facilities that connect below ground.
+    for (const b of m.buildings.values()) {
+      const k = b.kind;
+      const isWater = k === 'water-pump' || k === 'water-tower' || k === 'water-treatment' || k === 'desalination';
+      const isSub = k === 'subway-station';
+      if (!isWater && !isSub) continue;
+      for (let dy = 0; dy < b.size; dy++) for (let dx = 0; dx < b.size; dx++) {
+        g.poly(this.tilePoly(b.x + dx, b.y + dy, 0.08)).fill({ color: isWater ? 0x1f7fd8 : 0xd8681a, alpha: 0.85 });
+      }
+    }
+  }
+
+  // ---------------------------------------------------------- data maps
+
+  /** Show a data map (values per world tile, 0 = nothing) or hide it with null. */
+  setDataMap(kind: DataMapKind | null, values?: Uint8Array): void {
+    this.dataMap = kind && values ? { kind, values } : null;
+    this.drawDataMap();
+  }
+
+  get dataMapKind(): DataMapKind | null {
+    return this.dataMap?.kind ?? null;
+  }
+
+  private drawDataMap(): void {
+    const g = this.dataLayer;
+    g.clear();
+    const dm = this.dataMap;
+    // Buildings fade back so the map reads clearly over them.
+    this.objectLayer.alpha = dm ? 0.45 : 1;
+    if (!dm) return;
+    const m = this.view;
+    const n = m.n;
+    // Value maps (land value, density) are stretched to the city's own range so differences show.
+    let lo = 1, hi = 255;
+    if (dm.kind === 'landValue' || dm.kind === 'density') {
+      lo = 255; hi = 1;
+      for (const v of dm.values) if (v) { if (v < lo) lo = v; if (v > hi) hi = v; }
+      if (hi <= lo) { lo = 1; hi = 255; }
+    }
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const raw = dm.values[y * n + x];
+      if (!raw) continue;
+      const v = lo === 1 && hi === 255 ? raw : Math.max(1, Math.round(((raw - lo) / (hi - lo)) * 254) + 1);
+      const [color, alpha] = dataMapColor(dm.kind, v);
+      g.poly(this.tilePoly(x, y)).fill({ color, alpha });
+    }
   }
 
   // ------------------------------------------------------------- map edge
@@ -480,7 +700,8 @@ export class WorldRenderer {
   /** Per-frame work: progressive ground texture refresh after a zoom-level change. */
   tick(dt = 16): void {
     this.blink += dt;
-    this.iconLayer.visible = Math.floor(this.blink / 450) % 2 === 0;
+    this.iconLayer.visible = !this.underground && Math.floor(this.blink / 450) % 2 === 0;
+    if (this.underDirty) this.drawUnderground();
     if (!this.refreshQueue.length) return;
     const n = this.n;
     const batch = this.refreshQueue.splice(this.refreshQueue.length - 6000, 6000);

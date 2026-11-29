@@ -27,6 +27,10 @@ export function SettingsWindow() {
           <label class="row"><span>Show FPS</span><input type="checkbox" checked={s.showFps} onChange={(e) => update({ showFps: e.currentTarget.checked })} /></label>
           <h3 style={{ marginTop: 14 }}>Controls</h3>
           <label class="row"><span>Edge scrolling</span><input type="checkbox" checked={s.edgeScroll} onChange={(e) => update({ edgeScroll: e.currentTarget.checked })} /></label>
+          <label class="row"><span>Scroll speed</span>
+            <input type="range" min={0.5} max={2.5} step={0.25} value={s.scrollSpeed} onInput={(e) => update({ scrollSpeed: +e.currentTarget.value })} />
+            <span>{Math.round(s.scrollSpeed * 100)}%</span>
+          </label>
           {st && (
             <>
               <h3 style={{ marginTop: 14 }}>This city</h3>

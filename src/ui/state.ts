@@ -1,14 +1,14 @@
 /** Reactive UI state shared between the game controller and Preact components. */
 import { signal } from '@preact/signals';
-import type { PlantKind } from '../config/balance';
-import type { CitySummary, HudStats, QueryResult } from '../shared/protocol';
+import type { PlantKind, RoadKind } from '../config/balance';
+import type { CitySummary, DataMapKind, HudStats, QueryResult } from '../shared/protocol';
 import type { GameMessage, LoseReason, ZoneKind } from '../shared/types';
 import { type GlobalSettings, loadSettings } from '../game/settings';
 
 export type Screen = 'menu' | 'newgame' | 'loading' | 'game';
 export type ToolId = 'pan' | 'query' | 'bulldoze' | 'road' | 'raise' | 'lower' | 'level' | 'water' | 'treesAdd' | 'treesRemove' | 'plop'
-  | 'zone' | 'dezone' | 'powerLine' | 'plant';
-export type DialogId = null | 'save' | 'load' | 'settings' | 'menu' | 'help' | 'gallery' | 'budget';
+  | 'zone' | 'dezone' | 'powerLine' | 'plant' | 'rail' | 'pipe' | 'subway' | 'onramp' | 'civic';
+export type DialogId = null | 'save' | 'load' | 'settings' | 'menu' | 'help' | 'gallery' | 'budget' | 'graphs';
 
 export interface ToolState {
   id: ToolId;
@@ -16,6 +16,9 @@ export interface ToolState {
   plop: { zone: ZoneKind; density: 1 | 2 | 3; size: number };
   zone: { kind: ZoneKind; density: 1 | 2 | 3 };
   plant: PlantKind;
+  road: RoadKind;
+  /** Service, utility, park or transit building to place (BALANCE.civic key). */
+  civic: string;
 }
 
 export interface Toast {
@@ -29,6 +32,7 @@ export const loadingText = signal('Loading…');
 export const stats = signal<HudStats | null>(null);
 export const tool = signal<ToolState>({
   id: 'pan', brush: 1, plop: { zone: 'res', density: 1, size: 1 }, zone: { kind: 'res', density: 1 }, plant: 'coal',
+  road: 'road', civic: 'police',
 });
 export const messages = signal<GameMessage[]>([]);
 export const toasts = signal<Toast[]>([]);
@@ -39,7 +43,11 @@ export const fps = signal(0);
 export const zoomLevel = signal(1);
 export const rotationSig = signal(0);
 /** Which toolbar flyout is open (closed when the player clicks the map). */
-export const flyout = signal<null | 'land' | 'plop' | 'zone' | 'power'>(null);
+export const flyout = signal<null | 'land' | 'plop' | 'zone' | 'power' | 'roads' | 'water' | 'garbage' | 'services' | 'parks' | 'transit' | 'data'>(null);
+/** Underground view (pipes and subways) on/off. */
+export const undergroundSig = signal(false);
+/** Data map overlay being shown. */
+export const dataMapSig = signal<DataMapKind | null>(null);
 /** Win / game-over screen. */
 export const endScreen = signal<null | { kind: 'won' | 'lost'; reason?: LoseReason; summary: CitySummary }>(null);
 /** Result of the last query click. */

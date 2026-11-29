@@ -6,6 +6,7 @@
  */
 import { BALANCE } from '../config/balance';
 import type { Building } from '../shared/types';
+import { civicNeedsPower, civicSpec, fundingFactor } from './services';
 import type { CityState } from './state';
 
 export interface PowerResult {
@@ -31,8 +32,23 @@ export function plantOutput(state: CityState, b: Building): number {
   return spec.output * wear * (funding >= 1 ? 1 : funding);
 }
 
+/** Output of a non-plant generator (waste-to-energy), or 0. */
+export function generatorOutput(state: CityState, b: Building): number {
+  const spec = civicSpec(b);
+  return spec?.power ? spec.power * Math.min(1, fundingFactor(state, spec.dept)) : 0;
+}
+
+function isGenerator(b: Building): boolean {
+  return !!b.plant || !!civicSpec(b)?.power;
+}
+
 export function buildingPowerUse(b: Building): number {
-  if (b.plant || b.abandoned || b.zone === 'civic') return 0;
+  if (b.plant || b.abandoned) return 0;
+  if (b.zone === 'civic') {
+    const spec = civicSpec(b);
+    if (!spec || !civicNeedsPower(spec)) return 0;
+    return b.size * b.size * BALANCE.services.civicPowerPerTile;
+  }
   if (b.stage < BALANCE.zones.constructionStages) return 0;
   const per = BALANCE.zones.powerUse[b.density] * (b.zone === 'ind' ? 1.5 : 1);
   return b.size * b.size * per * (0.35 + 0.65 * b.occupancy);
@@ -88,8 +104,8 @@ export function computePower(state: CityState): PowerResult {
     for (const id of ids) {
       const b = buildings.get(id);
       if (!b) continue;
-      if (b.plant) {
-        supply += plantOutput(state, b);
+      if (isGenerator(b)) {
+        supply += b.plant ? plantOutput(state, b) : generatorOutput(state, b);
         for (let dy = 0; dy < b.size; dy++) for (let dx = 0; dx < b.size; dx++) plantTiles.push((b.y + dy) * n + b.x + dx);
       } else demand += buildingPowerUse(b);
     }
@@ -124,7 +140,7 @@ export function computePower(state: CityState): PowerResult {
           const b = buildings.get(id);
           if (b) {
             const use = buildingPowerUse(b);
-            if (b.plant || use <= left) { left -= use; setBuilding(b, true); }
+            if (isGenerator(b) || use <= left) { left -= use; setBuilding(b, true); }
             else { b.powered = false; if (use > 0) unpowered++; }
           }
         } else if (!id && left > 0) powered[ti] = 1;

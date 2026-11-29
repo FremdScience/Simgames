@@ -1,9 +1,9 @@
 /**
  * Messages between the main thread (UI/renderer) and the simulation worker.
  */
-import type { PlantKind, SpeedName } from '../config/balance';
+import type { Dept, PlantKind, RoadKind, SpeedName } from '../config/balance';
 import type {
-  Budget, Building, CityStats, Demand, GameMessage, GoalConfig, GoalHealth, Loan, LoseReason, MonthReport, NewGameParams, Phase, ZoneKind,
+  Budget, Building, CityStats, Demand, GameMessage, GoalConfig, GoalHealth, Loan, LoseReason, MonthReport, MonthlyRecord, NewGameParams, Phase, ZoneKind,
 } from './types';
 
 export type TerraformOp = 'raise' | 'lower' | 'level' | 'water';
@@ -11,15 +11,19 @@ export type TerraformOp = 'raise' | 'lower' | 'level' | 'water';
 export type Command =
   | { type: 'terraform'; op: TerraformOp; cx: number; cy: number; radius: number; level?: number; stroke?: number }
   | { type: 'trees'; op: 'add' | 'remove'; x: number; y: number; radius: number; stroke?: number }
-  | { type: 'road'; x0: number; y0: number; x1: number; y1: number }
-  | { type: 'bulldoze'; x0: number; y0: number; x1: number; y1: number }
+  | { type: 'road'; x0: number; y0: number; x1: number; y1: number; kind?: RoadKind }
+  | { type: 'rail'; x0: number; y0: number; x1: number; y1: number }
+  | { type: 'underground'; layer: 'pipes' | 'subway'; x0: number; y0: number; x1: number; y1: number }
+  | { type: 'onramp'; x: number; y: number }
+  | { type: 'civic'; kind: string; x: number; y: number }
+  | { type: 'bulldoze'; x0: number; y0: number; x1: number; y1: number; layer?: 'surface' | 'underground' }
   | { type: 'plop'; zone: ZoneKind; density: 1 | 2 | 3; x: number; y: number; size: number }
   | { type: 'zone'; x0: number; y0: number; x1: number; y1: number; zone: ZoneKind; density: 1 | 2 | 3 }
   | { type: 'dezone'; x0: number; y0: number; x1: number; y1: number }
   | { type: 'powerLine'; x0: number; y0: number; x1: number; y1: number }
   | { type: 'plant'; kind: PlantKind; x: number; y: number }
   | { type: 'setTax'; zone: ZoneKind; rate: number }
-  | { type: 'setFunding'; dept: 'roads' | 'power'; pct: number }
+  | { type: 'setFunding'; dept: 'roads' | 'power' | Dept; pct: number }
   | { type: 'borrow'; emergency?: boolean }
   | { type: 'repay'; loanId: number }
   | { type: 'chooseReward'; choice: 'grant' | 'boost' }
@@ -43,6 +47,14 @@ export interface WorldInit {
   transport: Uint8Array;
   zones: Uint8Array;
   power: Uint8Array;
+  pipes: Uint8Array;
+  rail: Uint8Array;
+  subway: Uint8Array;
+  highway: Uint8Array;
+  onramp: Uint8Array;
+  oneway: Uint8Array;
+  traffic: Uint8Array;
+  watered: Uint8Array;
   bldg: Uint32Array;
   buildings: Building[];
 }
@@ -56,10 +68,25 @@ export interface WorldDelta {
   transport: Uint8Array;
   zones: Uint8Array;
   power: Uint8Array;
+  pipes: Uint8Array;
+  rail: Uint8Array;
+  subway: Uint8Array;
+  highway: Uint8Array;
+  onramp: Uint8Array;
+  oneway: Uint8Array;
   bldg: Uint32Array;
   /** Building changes in the order they happened. */
   buildings: BuildingOp[];
+  /** Full congestion map, when it changed (monthly). */
+  traffic?: Uint8Array;
+  /** Full water-coverage map, when it changed. */
+  watered?: Uint8Array;
 }
+
+/** Overlay maps the player can view (values 0..255 per tile, 0 = nothing to show). */
+export type DataMapKind =
+  | 'landValue' | 'pollution' | 'crime' | 'traffic' | 'police' | 'fire' | 'fireRisk' | 'health'
+  | 'education' | 'parks' | 'water' | 'power' | 'density' | 'garbage';
 
 export type BuildingOp = { op: 'add'; b: Building } | { op: 'remove'; id: number } | { op: 'update'; b: Building };
 
@@ -130,7 +157,9 @@ export type ToWorker =
   | { type: 'cmd'; id: number; cmd: Command }
   | { type: 'speed'; speed: SpeedName }
   | { type: 'snapshot'; reqId: number }
-  | { type: 'query'; reqId: number; x: number; y: number };
+  | { type: 'query'; reqId: number; x: number; y: number }
+  | { type: 'dataMap'; reqId: number; map: DataMapKind }
+  | { type: 'history'; reqId: number };
 
 export type FromWorker =
   | { type: 'ready'; world: WorldInit; stats: HudStats }
@@ -142,4 +171,6 @@ export type FromWorker =
   | { type: 'yearStart'; year: number }
   | { type: 'event'; event: GameEvent }
   | { type: 'queryResult'; reqId: number; result: QueryResult | null }
+  | { type: 'dataMap'; reqId: number; map: DataMapKind; values: Uint8Array }
+  | { type: 'history'; reqId: number; history: MonthlyRecord[] }
   | { type: 'error'; message: string };

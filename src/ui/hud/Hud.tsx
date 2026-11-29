@@ -1,10 +1,13 @@
-import type { PlantKind, SpeedName } from '../../config/balance';
+import type { PlantKind, RoadKind, SpeedName } from '../../config/balance';
 import { BALANCE } from '../../config/balance';
 import { active, describeKind, setTool } from '../../game/game';
 import { MONTH_NAMES } from '../../sim/state';
 import type { ZoneKind } from '../../shared/types';
 import { Icons } from '../icons';
-import { cursorInfo, dialog, flyout, fps, messages, queryInfo, settings, stats, tool, type ToolId, zoomLevel } from '../state';
+import {
+  cursorInfo, dataMapSig, dialog, flyout, fps, messages, queryInfo, settings, stats, tool, type ToolId, undergroundSig, zoomLevel,
+} from '../state';
+import { DATA_MAPS } from '../../render/overlays';
 
 export function Hud() {
   return (
@@ -17,6 +20,7 @@ export function Hud() {
       <Ticker />
       <CamControls />
       <CursorInfo />
+      <DataLegend />
       {settings.value.showFps && <div class="fps">{fps.value} fps · zoom {Math.round(zoomLevel.value * 100)}%</div>}
     </div>
   );
@@ -32,7 +36,7 @@ function TopBar() {
   const sandbox = s.difficulty === 'sandbox';
   const speeds: [SpeedName, string][] = [['paused', '❚❚'], ['slow', '▶'], ['medium', '▶▶'], ['fast', '▶▶▶'], ['cheetah', '⚡']];
   const r = s.report;
-  const net = r.resTax + r.comTax + r.indTax - r.roads - r.power - r.loans;
+  const net = r.resTax + r.comTax + r.indTax - r.roads - r.power - r.loans - r.police - r.fire - r.health - r.education - r.parks - r.utilities - r.transit;
   const ap = Math.round(s.approval);
   return (
     <div class="panel topbar">
@@ -110,6 +114,7 @@ function GoalPanel() {
           {g.type !== 'approval' && check(h.target, g.type === 'treasury' ? `Target reached (${pct}%) with ${BALANCE.goals.treasuryMinPopulation.toLocaleString()}+ residents` : `Target reached (${pct}%)`)}
           {check(h.income, 'Income covers running costs')}
           {check(h.power, 'No blackouts')}
+          {check(h.water, 'Water for medium and dense buildings')}
           {check(h.approval, g.type === 'approval' ? `Approval ≥ ${g.target}%` : `Approval ≥ ${BALANCE.goals.minApproval}%`)}
           <div class="streak">Healthy months: {h.streak} / {h.needed}</div>
         </div>
@@ -184,7 +189,10 @@ function Toolbar() {
           </div>
         )}
       </div>
-      <button class={`btn tool ${t.id === 'road' ? 'active' : ''}`} title={terraform ? 'Roads (found the city first)' : 'Road (R)'} disabled={terraform} onClick={() => pick('road')}><Icons.road /><span class="key">R</span></button>
+      <div style={{ position: 'relative' }}>
+        <button class={`btn tool ${ROAD_TOOLS.includes(t.id) ? 'active' : ''}`} title={terraform ? 'Roads (found the city first)' : 'Roads, highways and rail (R = road)'} disabled={terraform} onClick={() => setFly('roads')}><Icons.road /><span class="key">R</span></button>
+        {fly === 'roads' && <RoadFlyout onPick={(id) => pick(id)} />}
+      </div>
       <div style={{ position: 'relative' }}>
         <button class={`btn tool ${t.id === 'zone' || t.id === 'dezone' ? 'active' : ''}`} title={terraform ? 'Zones (found the city first)' : 'Zones (Z)'} disabled={terraform} onClick={() => setFly('zone')}><Icons.zone /><span class="key">Z</span></button>
         {fly === 'zone' && <ZoneFlyout onPick={(id) => pick(id)} />}
@@ -193,6 +201,20 @@ function Toolbar() {
         <button class={`btn tool ${t.id === 'powerLine' || t.id === 'plant' ? 'active' : ''}`} title={terraform ? 'Power (found the city first)' : 'Power (P = power line)'} disabled={terraform} onClick={() => setFly('power')}><Icons.power /><span class="key">P</span></button>
         {fly === 'power' && <PowerFlyout onPick={(id) => pick(id)} />}
       </div>
+      <div style={{ position: 'relative' }}>
+        <button class={`btn tool ${t.id === 'pipe' || (t.id === 'civic' && CIVIC_GROUPS.water.kinds.includes(t.civic)) ? 'active' : ''}`} title={terraform ? 'Water (found the city first)' : 'Water: pumps, towers and pipes'} disabled={terraform} onClick={() => setFly('water')}><Icons.pipe /></button>
+        {fly === 'water' && <CivicFlyout group="water" onPick={(id) => pick(id)} />}
+      </div>
+      {(['garbage', 'services', 'parks', 'transit'] as const).map((gk) => {
+        const G = CIVIC_GROUPS[gk];
+        const Icon = Icons[gk];
+        return (
+          <div style={{ position: 'relative' }}>
+            <button class={`btn tool ${t.id === 'civic' && G.kinds.includes(t.civic) ? 'active' : ''}`} title={terraform ? `${G.title} (found the city first)` : G.title} disabled={terraform} onClick={() => setFly(gk)}><Icon /></button>
+            {fly === gk && <CivicFlyout group={gk} onPick={(id) => pick(id)} />}
+          </div>
+        );
+      })}
       {sandbox && (
         <div style={{ position: 'relative' }}>
           <button class={`btn tool ${t.id === 'plop' ? 'active' : ''}`} title="Place any building (Sandbox)" disabled={terraform} onClick={() => setFly('plop')}><Icons.plop /></button>
@@ -200,7 +222,134 @@ function Toolbar() {
         </div>
       )}
       <div class="sep" />
+      <button class={`btn tool ${undergroundSig.value ? 'active' : ''}`} title="Underground view: pipes and subways (U)" disabled={terraform} onClick={() => active?.setUnderground(!undergroundSig.value)}><Icons.underground /><span class="key">U</span></button>
+      <div style={{ position: 'relative' }}>
+        <button class={`btn tool ${dataMapSig.value ? 'active' : ''}`} title="Data maps (M)" disabled={terraform} onClick={() => setFly('data')}><Icons.data /><span class="key">M</span></button>
+        {fly === 'data' && <DataFlyout />}
+      </div>
+      <button class="btn tool" title="Graphs (G)" disabled={terraform} onClick={() => (dialog.value = 'graphs')}><Icons.graphs /><span class="key">G</span></button>
+      <div class="sep" />
       <button class="btn tool" title="Undo (Ctrl+Z)" disabled={!s?.canUndo} onClick={() => active?.undo()}><Icons.undo /></button>
+    </div>
+  );
+}
+
+const ROAD_TOOLS: ToolId[] = ['road', 'rail', 'subway', 'onramp'];
+
+const CIVIC_GROUPS = {
+  water: { title: 'Water', kinds: ['water-pump', 'water-tower', 'water-treatment', 'desalination'], tip: 'Medium and dense buildings need water. Pumps need power; pipes water everything within 4 tiles.' },
+  garbage: { title: 'Garbage', kinds: ['landfill', 'incinerator', 'wte', 'recycling'], tip: 'Garbage piles up without a landfill or incinerator. Keep dumps away from homes.' },
+  services: { title: 'City services', kinds: ['police', 'police-hq', 'jail', 'fire', 'fire-hq', 'clinic', 'hospital', 'school', 'high-school', 'college', 'library', 'museum'], tip: 'Services cover the area around them; the ring shows how far. They need power.' },
+  parks: { title: 'Parks and recreation', kinds: ['park-small', 'plaza', 'playground', 'park-large', 'ballfield', 'marina', 'zoo', 'stadium'], tip: 'Parks raise nearby land value; big ones lift approval citywide.' },
+  transit: { title: 'Transit, ports and airports', kinds: ['bus-stop', 'rail-station', 'freight-yard', 'subway-station', 'seaport', 'airport', 'airport-large'], tip: 'Transit needs two connected stations. Big industry needs a seaport or freight yard; big business needs an airport.' },
+} satisfies Record<string, { title: string; kinds: string[]; tip: string }>;
+
+type CivicGroup = keyof typeof CIVIC_GROUPS;
+
+function locked(unlockYear: number | undefined): boolean {
+  const s = stats.value;
+  return !!unlockYear && s?.difficulty !== 'sandbox' && (s?.year ?? 0) < unlockYear;
+}
+
+function RoadFlyout(props: { onPick: (id: ToolId) => void }) {
+  const t = tool.value;
+  const R = BALANCE.transport.roads;
+  const setRoad = (k: RoadKind) => { tool.value = { ...tool.value, road: k }; props.onPick('road'); };
+  const T = BALANCE.transport;
+  return (
+    <div class="panel flyout" style={{ top: 0, width: 340 }}>
+      <h4>Roads <span class="muted" style={{ fontWeight: 'normal' }}>(drag to build; drag over a road to upgrade it)</span></h4>
+      <div class="plant-list">
+        {(Object.keys(R) as RoadKind[]).map((k) => {
+          const spec = R[k];
+          const lk = locked(spec.unlockYear);
+          return (
+            <button class={`btn small plant ${t.id === 'road' && t.road === k ? 'active' : ''}`} disabled={lk} title={spec.blurb} onClick={() => setRoad(k)}>
+              <span>{spec.name}</span>
+              <span class="muted">{lk ? `🔒 ${spec.unlockYear}` : `$${spec.cost}/tile · carries ${spec.capacity.toLocaleString()}`}</span>
+            </button>
+          );
+        })}
+        <button class={`btn small plant ${t.id === 'onramp' ? 'active' : ''}`} disabled={locked(R.highway.unlockYear)} title="Click a road tile next to (or under) a highway to connect them." onClick={() => props.onPick('onramp')}>
+          <span>On-ramp</span><span class="muted">${T.onRamp} · links roads to highways</span>
+        </button>
+      </div>
+      <h4 style={{ marginTop: 8 }}>Rail</h4>
+      <div class="plant-list">
+        <button class={`btn small plant ${t.id === 'rail' ? 'active' : ''}`} title="Trains carry commuters between stations and freight to freight yards. Crosses roads at right angles." onClick={() => props.onPick('rail')}>
+          <span>Rail</span><span class="muted">${T.rail.cost}/tile</span>
+        </button>
+        <button class={`btn small plant ${t.id === 'subway' ? 'active' : ''}`} disabled={locked(T.subway.unlockYear)} title="Tunnels are built in the underground view. Add subway stations on the surface above them." onClick={() => props.onPick('subway')}>
+          <span>Subway tunnel</span><span class="muted">{locked(T.subway.unlockYear) ? `🔒 ${T.subway.unlockYear}` : `$${T.subway.cost}/tile · underground`}</span>
+        </button>
+      </div>
+      <p class="muted" style={{ fontSize: 11, margin: '6px 0 0' }}>Bridges are built automatically when you drag straight across water (they cost {T.bridgeMultiplier}× more). Stations are in the Transit menu.</p>
+    </div>
+  );
+}
+
+function CivicFlyout(props: { group: CivicGroup; onPick: (id: ToolId) => void }) {
+  const t = tool.value;
+  const s = stats.value;
+  const G = CIVIC_GROUPS[props.group];
+  const pickCivic = (k: string) => { tool.value = { ...tool.value, civic: k }; props.onPick('civic'); };
+  return (
+    <div class="panel flyout" style={{ top: 0, width: 380 }}>
+      <h4>{G.title}</h4>
+      {props.group === 'water' && (
+        <div class="preset-row">
+          <button class={`btn small ${t.id === 'pipe' ? 'active' : ''}`} onClick={() => props.onPick('pipe')}>Water pipes (${BALANCE.transport.pipe.cost}/tile)</button>
+        </div>
+      )}
+      <div class="plant-list">
+        {G.kinds.map((k) => {
+          const spec = BALANCE.civic[k];
+          const lk = locked(spec.unlockYear);
+          const extra = spec.needsWater ? ' · on the shore' : spec.needsRail ? ' · beside rail' : '';
+          return (
+            <button class={`btn small plant ${t.id === 'civic' && t.civic === k ? 'active' : ''}`} disabled={lk} title={spec.blurb} onClick={() => pickCivic(k)}>
+              <span>{spec.name} <span class="muted">({spec.size}×{spec.size})</span></span>
+              <span class="muted">{lk ? `🔒 ${spec.unlockYear}` : `$${spec.cost.toLocaleString()} · $${spec.upkeep.toLocaleString()}/yr${extra}`}</span>
+            </button>
+          );
+        })}
+      </div>
+      <p class="muted" style={{ fontSize: 11, margin: '6px 0 0' }}>{G.tip}</p>
+      {s && props.group === 'water' && <p class="muted" style={{ fontSize: 11, margin: '4px 0 0' }}>Water: {s.city.waterDemand.toLocaleString()} used of {s.city.waterSupply.toLocaleString()}{s.city.dry ? ` · ${s.city.dry} buildings dry` : ''}</p>}
+      {s && props.group === 'garbage' && <p class="muted" style={{ fontSize: 11, margin: '4px 0 0' }}>Garbage: {s.city.garbageMade.toLocaleString()} t/month, capacity {s.city.garbageCapacity.toLocaleString()} t{s.city.garbageBacklog ? ` · ${s.city.garbageBacklog.toLocaleString()} t piling up` : ''}</p>}
+      {s && props.group === 'services' && <p class="muted" style={{ fontSize: 11, margin: '4px 0 0' }}>Crime {s.city.crime} · Health {s.city.health}% · Education {Math.round(s.city.education)}% · Jail {s.city.inmates}/{s.city.jailCapacity}</p>}
+      {s && props.group === 'transit' && <p class="muted" style={{ fontSize: 11, margin: '4px 0 0' }}>Riders {s.city.transitRiders.toLocaleString()}/month · Traffic {Math.round((s.city.traffic / 128) * 100)}% · Seaport/freight {s.city.hasSeaport ? 'yes' : 'no'} · Airport {['none', 'regional', 'international'][s.city.airport]}</p>}
+    </div>
+  );
+}
+
+function DataFlyout() {
+  const cur = dataMapSig.value;
+  return (
+    <div class="panel flyout" style={{ top: 'auto', bottom: 0, width: 300 }}>
+      <h4>Data maps</h4>
+      <div class="grid">
+        <button class={`btn small ${!cur ? 'active' : ''}`} onClick={() => active?.showDataMap(null)}>Off</button>
+        {DATA_MAPS.map((d) => <button class={`btn small ${cur === d.kind ? 'active' : ''}`} onClick={() => active?.showDataMap(d.kind)}>{d.label}</button>)}
+      </div>
+    </div>
+  );
+}
+
+function DataLegend() {
+  const kind = dataMapSig.value;
+  if (!kind) return null;
+  const info = DATA_MAPS.find((d) => d.kind === kind)!;
+  const grad = info.ramp === 'bad' ? 'linear-gradient(90deg,#3caa50,#f0d23c,#e66e28,#be1e28)'
+    : info.ramp === 'good' ? 'linear-gradient(90deg,#283c8c,#2878d2,#46c8e6)'
+      : info.ramp === 'binary' ? 'linear-gradient(90deg,#e04040 50%,#3aa0ff 50%)'
+        : 'linear-gradient(90deg,#5a3c8c,#3c82c8,#50be78,#f0dc50)';
+  return (
+    <div class="panel data-legend">
+      <b>{info.label}</b>
+      <div class="legend-bar" style={{ background: grad }} />
+      <div class="legend-ends muted"><span>{info.low}</span><span>{info.high}</span></div>
+      <button class="btn small" onClick={() => active?.showDataMap(null)}>Hide</button>
     </div>
   );
 }

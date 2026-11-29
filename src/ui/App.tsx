@@ -13,6 +13,7 @@ import { Gallery } from './windows/Gallery';
 import { Toasts } from './hud/Toasts';
 import { BudgetWindow } from './windows/Budget';
 import { EndScreen } from './windows/EndScreen';
+import { GraphsWindow } from './windows/Graphs';
 
 export function App() {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -35,6 +36,7 @@ export function App() {
       {d === 'help' && <HelpWindow />}
       {d === 'gallery' && <Gallery />}
       {d === 'budget' && <BudgetWindow />}
+      {d === 'graphs' && <GraphsWindow />}
       {s === 'game' && <EndScreen />}
       <Toasts />
     </>

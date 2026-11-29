@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { BALANCE, type Difficulty, type MapSizeName } from '../../config/balance';
 import { generateTerrain } from '../../sim/terrain/generate';
+import { blankLayers } from '../../shared/terrain';
 import { renderMinimap } from '../../render/thumbnail';
 import type { GoalConfig, GoalType, NewGameParams, TerrainParams } from '../../shared/types';
 import { launchNew } from '../host';
@@ -35,7 +36,7 @@ export function NewGame() {
       const n = 128;
       const terrain: TerrainParams = { mode, seed, hills, water, trees };
       const t = generateTerrain(n, terrain);
-      const cv = renderMinimap({ n, waterLevel: BALANCE.map.waterLevel, heights: t.heights, trees: t.trees, transport: new Uint8Array(n * n), bldg: new Uint32Array(n * n), zones: new Uint8Array(n * n), power: new Uint8Array(n * n) }, 180);
+      const cv = renderMinimap({ n, waterLevel: BALANCE.map.waterLevel, heights: t.heights, trees: t.trees, ...blankLayers(n) }, 180);
       const ctx = canvasRef.current?.getContext('2d');
       if (ctx) ctx.drawImage(cv, 0, 0);
     }, 120);

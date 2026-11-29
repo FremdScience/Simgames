@@ -3,7 +3,7 @@
  * (valid/invalid, cost) and the simulation runs the exact same code to apply them,
  * so what you see is what you get.
  */
-import { BALANCE, type PlantKind } from '../config/balance';
+import { BALANCE, type PlantKind, type RoadKind } from '../config/balance';
 import { DIR_DX, DIR_DY } from './geom';
 import {
   HeightOverlay, MapLayers, RoadAxis, cornerLockedBy, inBounds, isWaterTile, networkAxis, propagateTargets,
@@ -15,6 +15,10 @@ export interface PlanTile {
   x: number;
   y: number;
   ok: boolean;
+  /** World direction of travel along the drag (for one-way roads). */
+  dir?: number;
+  /** Over water (bridge). */
+  bridge?: boolean;
   /** Already has this structure: costs nothing. */
   existing?: boolean;
   /** Power line plans: this tile already carries power (zone or building), so no line is placed. */
@@ -32,9 +36,27 @@ export interface RoadPlan {
   clearTrees: number[];
 }
 
+/** Every new stretch of bridge must have land (or an existing crossing) at both ends of the drag. */
+function checkBridgeEnds(tiles: PlanTile[]): string | undefined {
+  let reason: string | undefined;
+  for (let i = 0; i < tiles.length; i++) {
+    if (!tiles[i].bridge || tiles[i].existing) continue;
+    let j = i;
+    while (j + 1 < tiles.length && tiles[j + 1].bridge && !tiles[j + 1].existing) j++;
+    const before = tiles[i - 1];
+    const after = tiles[j + 1];
+    if (!before || !after || !before.ok || !after.ok) {
+      for (let k = i; k <= j; k++) tiles[k].ok = false;
+      reason ??= 'Bridges must start and end on land.';
+    }
+    i = j;
+  }
+  return reason;
+}
+
 /** L-shaped path from (x0,y0) to (x1,y1): first along the longer axis. */
-export function lPath(x0: number, y0: number, x1: number, y1: number): { x: number; y: number; axis: RoadAxis }[] {
-  const out: { x: number; y: number; axis: RoadAxis }[] = [];
+export function lPath(x0: number, y0: number, x1: number, y1: number): { x: number; y: number; axis: RoadAxis; dir?: number }[] {
+  const out: { x: number; y: number; axis: RoadAxis; dir?: number }[] = [];
   const dx = x1 - x0;
   const dy = y1 - y0;
   if (dx === 0 && dy === 0) return [{ x: x0, y: y0, axis: 3 }];
@@ -43,25 +65,33 @@ export function lPath(x0: number, y0: number, x1: number, y1: number): { x: numb
   const sy = Math.sign(dy);
   if (xFirst) {
     // |dx| >= |dy| and not both zero, so dx != 0.
+    const dxDir = sx > 0 ? 1 : 3;
+    const dyDir = sy > 0 ? 2 : 0;
     for (let x = x0; ; x += sx) {
-      out.push({ x, y: y0, axis: 1 });
+      out.push({ x, y: y0, axis: 1, dir: dxDir });
       if (x === x1) break;
     }
     if (dy !== 0) {
       out[out.length - 1].axis = 3;
-      for (let y = y0 + sy; y !== y1 + sy; y += sy) out.push({ x: x1, y, axis: 2 });
+      out[out.length - 1].dir = dyDir;
+      for (let y = y0 + sy; y !== y1 + sy; y += sy) out.push({ x: x1, y, axis: 2, dir: dyDir });
     }
   } else {
-    for (let y = y0; y !== y1 + sy; y += sy) out.push({ x: x0, y, axis: 2 });
+    const dxDir = sx > 0 ? 1 : 3;
+    const dyDir = sy > 0 ? 2 : 0;
+    for (let y = y0; y !== y1 + sy; y += sy) out.push({ x: x0, y, axis: 2, dir: dyDir });
     if (dx !== 0) {
       out[out.length - 1].axis = 3;
-      for (let x = x0 + sx; x !== x1 + sx; x += sx) out.push({ x, y: y1, axis: 1 });
+      out[out.length - 1].dir = dxDir;
+      for (let x = x0 + sx; x !== x1 + sx; x += sx) out.push({ x, y: y1, axis: 1, dir: dxDir });
     }
   }
   return out;
 }
 
-export function planRoad(m: MapLayers, x0: number, y0: number, x1: number, y1: number): RoadPlan {
+export function planRoad(m: MapLayers, x0: number, y0: number, x1: number, y1: number, kind: RoadKind = 'road'): RoadPlan {
+  if (kind === 'highway') return planHighway(m, x0, y0, x1, y1);
+  const spec = BALANCE.transport.roads[kind];
   const n = m.n;
   const path = lPath(x0, y0, x1, y1).filter((p) => inBounds(n, p.x, p.y));
   const hv = new HeightOverlay(m.heights);
@@ -71,6 +101,7 @@ export function planRoad(m: MapLayers, x0: number, y0: number, x1: number, y1: n
   let ok = path.length > 0;
   let reason: string | undefined;
   let newTiles = 0;
+  let bridgeTiles = 0;
   let gradeSteps = 0;
 
   const lockedTile = (ti: number) => tileHasStructure(m, ti) || planned.has(ti);
@@ -83,7 +114,18 @@ export function planRoad(m: MapLayers, x0: number, y0: number, x1: number, y1: n
       reason ??= why;
     };
     if (m.bldg[ti] !== 0) { fail('A building is in the way.'); continue; }
-    if (isWaterTile(m, p.x, p.y)) { fail('Roads cannot cross water yet (bridges arrive in Phase 3).'); continue; }
+    if (m.rail[ti] && !m.transport[ti]) {
+      const ra = networkAxis(m.rail, n, p.x, p.y);
+      if (p.axis === 3 || ra === 3 || ra === p.axis || (ra === 0 && path.length > 1)) { fail('Roads can only cross rail at right angles.'); continue; }
+    }
+    if (isWaterTile(m, p.x, p.y)) {
+      if (p.axis === 3) { fail('Bridges must be straight.'); continue; }
+      if (m.transport[ti] && m.transport[ti] === spec.code) { tiles.push({ x: p.x, y: p.y, ok: true, existing: true, bridge: true }); planned.add(ti); continue; }
+      tiles.push({ x: p.x, y: p.y, ok: true, bridge: true, dir: p.dir });
+      planned.add(ti);
+      bridgeTiles++;
+      continue;
+    }
     if (m.power[ti] !== 0) {
       const la = networkAxis(m.power, n, p.x, p.y);
       if (p.axis === 3 || la === 3 || la === p.axis || (la === 0 && path.length > 1)) { fail('Roads can only cross power lines at right angles.'); continue; }
@@ -94,7 +136,16 @@ export function planRoad(m: MapLayers, x0: number, y0: number, x1: number, y1: n
     const slope = tileRoadSlope(hs);
 
     if (m.transport[ti] !== 0) {
-      // Existing road: roads join on any slope.
+      // Existing road: dragging along it upgrades it to the new kind; crossing it leaves it alone.
+      const ea = networkAxis(m.transport, n, p.x, p.y);
+      const along = p.axis !== 3 && (ea === p.axis || ea === 0);
+      const sameDir = kind !== 'oneway' || m.oneway[ti] === p.dir;
+      if (along && (m.transport[ti] !== spec.code || !sameDir)) {
+        tiles.push({ x: p.x, y: p.y, ok: true, dir: p.dir });
+        planned.add(ti);
+        newTiles++;
+        continue;
+      }
       tiles.push({ x: p.x, y: p.y, ok: true, existing: true });
       planned.add(ti);
       continue;
@@ -115,11 +166,14 @@ export function planRoad(m: MapLayers, x0: number, y0: number, x1: number, y1: n
     if (m.trees[ti] > 0) clearTrees.push(ti);
     planned.add(ti);
     newTiles++;
-    tiles.push({ x: p.x, y: p.y, ok: true });
+    tiles.push({ x: p.x, y: p.y, ok: true, dir: p.dir });
   }
 
   const c = BALANCE.costs;
-  const cost = newTiles * c.road + gradeSteps * c.roadGradePerStep + clearTrees.length * c.bulldoze.tree;
+  const cost = newTiles * spec.cost + bridgeTiles * spec.cost * BALANCE.transport.bridgeMultiplier
+    + gradeSteps * c.roadGradePerStep + clearTrees.length * c.bulldoze.tree;
+  const br = checkBridgeEnds(tiles);
+  if (br) { ok = false; reason ??= br; }
   return { ok, reason, tiles, cost, heights: hv.changes, clearTrees };
 }
 
@@ -183,10 +237,16 @@ export interface BulldozePlan {
   lines: number[];
   trees: number[];
   buildings: number[];
+  rail: number[];
+  highway: number[];
+  ramps: number[];
+  pipes: number[];
+  subway: number[];
 }
 
 export function planBulldoze(
   m: MapLayers, x0: number, y0: number, x1: number, y1: number, buildingSize: (id: number) => number,
+  layer: 'surface' | 'underground' = 'surface',
 ): BulldozePlan {
   const n = m.n;
   const minX = Math.max(0, Math.min(x0, x1));
@@ -196,21 +256,39 @@ export function planBulldoze(
   const roads: number[] = [];
   const lines: number[] = [];
   const trees: number[] = [];
+  const rail: number[] = [];
+  const highway: number[] = [];
+  const ramps: number[] = [];
+  const pipes: number[] = [];
+  const subway: number[] = [];
   const bset = new Set<number>();
+  const c = BALANCE.costs.bulldoze;
+  if (layer === 'underground') {
+    for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
+      const ti = y * n + x;
+      if (m.pipes[ti]) pipes.push(ti);
+      if (m.subway[ti]) subway.push(ti);
+    }
+    const cost = (pipes.length + subway.length) * c.road;
+    return { ok: pipes.length + subway.length > 0, cost, roads, lines, trees, buildings: [], rail, highway, ramps, pipes, subway };
+  }
   for (let y = minY; y <= maxY; y++) {
     for (let x = minX; x <= maxX; x++) {
       const ti = y * n + x;
       if (m.bldg[ti]) { bset.add(m.bldg[ti]); continue; }
       if (m.transport[ti]) roads.push(ti);
       if (m.power[ti]) lines.push(ti);
-      if (!m.transport[ti] && !m.power[ti] && m.trees[ti]) trees.push(ti);
+      if (m.rail[ti]) rail.push(ti);
+      if (m.highway[ti]) highway.push(ti);
+      if (m.onramp[ti]) ramps.push(ti);
+      if (!m.transport[ti] && !m.power[ti] && !m.rail[ti] && m.trees[ti]) trees.push(ti);
     }
   }
-  const c = BALANCE.costs.bulldoze;
-  let cost = roads.length * c.road + lines.length * c.road + trees.length * c.tree;
+  let cost = (roads.length + lines.length + rail.length + highway.length * 2) * c.road + trees.length * c.tree;
   for (const id of bset) cost += buildingSize(id) ** 2 * c.buildingPerTile;
   const buildings = Array.from(bset);
-  return { ok: roads.length + lines.length + trees.length + buildings.length > 0, cost, roads, lines, trees, buildings };
+  const any = roads.length + lines.length + trees.length + buildings.length + rail.length + highway.length + ramps.length;
+  return { ok: any > 0, cost, roads, lines, trees, buildings, rail, highway, ramps, pipes, subway };
 }
 
 export interface BuildingPlan {
@@ -335,6 +413,10 @@ export function planPowerLine(m: MapLayers, x0: number, y0: number, x1: number, 
       const ra = networkAxis(m.transport, n, p.x, p.y);
       if (p.axis === 3 || ra === 3 || ra === p.axis || (ra === 0 && path.length > 1)) { fail('Power lines can only cross roads at right angles.'); continue; }
     }
+    if (m.rail[ti]) {
+      const ra = networkAxis(m.rail, n, p.x, p.y);
+      if (p.axis === 3 || ra === 3 || ra === p.axis || (ra === 0 && path.length > 1)) { fail('Power lines can only cross rail at right angles.'); continue; }
+    }
     const water = isWaterTile(m, p.x, p.y);
     cost += water ? BALANCE.costs.powerLineWater : BALANCE.costs.powerLine;
     if (m.trees[ti]) { clearTrees.push(ti); cost += BALANCE.costs.bulldoze.tree; }
@@ -364,5 +446,141 @@ export function planPlant(m: MapLayers, kind: PlantKind, x: number, y: number, y
     }
     if (!touches) { plan.ok = false; plan.reason = 'A hydroelectric dam must be built right next to water.'; }
   }
+  return plan;
+}
+
+// --------------------------------------------------------- highways & rail
+
+/** Elevated highway: passes over roads, rail, lines and water; needs land free of buildings and zones. */
+export function planHighway(m: MapLayers, x0: number, y0: number, x1: number, y1: number): RoadPlan {
+  const n = m.n;
+  const spec = BALANCE.transport.roads.highway;
+  const path = lPath(x0, y0, x1, y1).filter((p) => inBounds(n, p.x, p.y));
+  const tiles: PlanTile[] = [];
+  let ok = path.length > 0;
+  let reason: string | undefined;
+  let cost = 0;
+  const clearTrees: number[] = [];
+  for (const p of path) {
+    const ti = p.y * n + p.x;
+    const fail = (why: string) => { tiles.push({ x: p.x, y: p.y, ok: false }); ok = false; reason ??= why; };
+    if (m.highway[ti]) { tiles.push({ x: p.x, y: p.y, ok: true, existing: true }); continue; }
+    if (m.bldg[ti]) { fail('A building is in the way.'); continue; }
+    if (m.zones[ti]) { fail('Highways need land that is not zoned. De-zone first.'); continue; }
+    const water = isWaterTile(m, p.x, p.y);
+    if (water && p.axis === 3) { fail('Highway bridges must be straight.'); continue; }
+    cost += spec.cost * (water ? BALANCE.transport.bridgeMultiplier / 2 : 1);
+    if (m.trees[ti]) { clearTrees.push(ti); cost += BALANCE.costs.bulldoze.tree; }
+    tiles.push({ x: p.x, y: p.y, ok: true, bridge: water });
+  }
+  const br = checkBridgeEnds(tiles);
+  if (br) { ok = false; reason ??= br; }
+  return { ok, reason, tiles, cost, heights: new Map(), clearTrees };
+}
+
+/** Rail: follows the same placement and grading rules as roads; crosses roads at right angles. */
+export function planRail(m: MapLayers, x0: number, y0: number, x1: number, y1: number): RoadPlan {
+  const n = m.n;
+  const path = lPath(x0, y0, x1, y1).filter((p) => inBounds(n, p.x, p.y));
+  const hv = new HeightOverlay(m.heights);
+  const planned = new Set<number>();
+  const tiles: PlanTile[] = [];
+  const clearTrees: number[] = [];
+  let ok = path.length > 0;
+  let reason: string | undefined;
+  let newTiles = 0, bridgeTiles = 0, gradeSteps = 0;
+  const lockedTile = (ti: number) => tileHasStructure(m, ti) || planned.has(ti);
+  for (const p of path) {
+    const ti = p.y * n + p.x;
+    const fail = (why: string) => { tiles.push({ x: p.x, y: p.y, ok: false }); ok = false; reason ??= why; };
+    if (m.rail[ti]) { tiles.push({ x: p.x, y: p.y, ok: true, existing: true }); planned.add(ti); continue; }
+    if (m.bldg[ti]) { fail('A building is in the way.'); continue; }
+    if (m.transport[ti]) {
+      const ra = networkAxis(m.transport, n, p.x, p.y);
+      if (p.axis === 3 || ra === 3 || ra === p.axis || (ra === 0 && path.length > 1)) { fail('Rail can only cross roads at right angles.'); continue; }
+    }
+    if (isWaterTile(m, p.x, p.y)) {
+      if (p.axis === 3) { fail('Rail bridges must be straight.'); continue; }
+      tiles.push({ x: p.x, y: p.y, ok: true, bridge: true });
+      planned.add(ti);
+      bridgeTiles++;
+      continue;
+    }
+    const ci = tileCornerIndices(n, p.x, p.y);
+    const slope = tileRoadSlope(ci.map((c) => hv.get(c)));
+    if (!m.transport[ti] && !slopeSupportsAxis(slope, p.axis)) {
+      const g = gradeTile(m, hv, ci, p.axis, lockedTile);
+      if (g > 0) gradeSteps += g;
+    }
+    if (m.trees[ti]) clearTrees.push(ti);
+    planned.add(ti);
+    newTiles++;
+    tiles.push({ x: p.x, y: p.y, ok: true });
+  }
+  const R = BALANCE.transport.rail;
+  const cost = newTiles * R.cost + bridgeTiles * R.cost * BALANCE.transport.bridgeMultiplier
+    + gradeSteps * BALANCE.costs.roadGradePerStep + clearTrees.length * BALANCE.costs.bulldoze.tree;
+  const br = checkBridgeEnds(tiles);
+  if (br) { ok = false; reason ??= br; }
+  return { ok, reason, tiles, cost, heights: hv.changes, clearTrees };
+}
+
+/** Underground line (water pipes or subway tunnels). */
+export function planUnderground(m: MapLayers, x0: number, y0: number, x1: number, y1: number, layer: 'pipes' | 'subway'): RoadPlan {
+  const n = m.n;
+  const path = lPath(x0, y0, x1, y1).filter((p) => inBounds(n, p.x, p.y));
+  const tiles: PlanTile[] = [];
+  let ok = path.length > 0;
+  let reason: string | undefined;
+  let cost = 0;
+  const unit = layer === 'pipes' ? BALANCE.transport.pipe.cost : BALANCE.transport.subway.cost;
+  for (const p of path) {
+    const ti = p.y * n + p.x;
+    if (m[layer][ti]) { tiles.push({ x: p.x, y: p.y, ok: true, existing: true }); continue; }
+    if (layer === 'pipes' && isWaterTile(m, p.x, p.y)) { tiles.push({ x: p.x, y: p.y, ok: false }); ok = false; reason ??= 'Pipes cannot run under water.'; continue; }
+    cost += unit * (isWaterTile(m, p.x, p.y) ? 2 : 1);
+    tiles.push({ x: p.x, y: p.y, ok: true });
+  }
+  return { ok, reason, tiles, cost, heights: new Map(), clearTrees: [] };
+}
+
+/** On-ramp: a road tile beside or under a highway. */
+export function planOnRamp(m: MapLayers, x: number, y: number): { ok: boolean; reason?: string; cost: number } {
+  const n = m.n;
+  if (!inBounds(n, x, y)) return { ok: false, cost: 0 };
+  const ti = y * n + x;
+  if (m.onramp[ti]) return { ok: false, reason: 'There is already an on-ramp here.', cost: 0 };
+  if (!m.transport[ti]) return { ok: false, reason: 'Place on-ramps on a road next to (or under) a highway.', cost: 0 };
+  let near = m.highway[ti] !== 0;
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const tx = x + dx, ty = y + dy;
+    if (inBounds(n, tx, ty) && m.highway[ty * n + tx]) near = true;
+  }
+  if (!near) return { ok: false, reason: 'On-ramps must touch a highway.', cost: 0 };
+  return { ok: true, cost: BALANCE.transport.onRamp };
+}
+
+// ---------------------------------------------------------- civic buildings
+
+/** Check a service/utility/park/transport building site. */
+export function planCivic(m: MapLayers, kind: string, x: number, y: number, year: number, sandbox: boolean): BuildingPlan {
+  const spec = BALANCE.civic[kind];
+  const plan = planBuilding(m, x, y, spec?.size ?? 1, 0);
+  if (!spec) { plan.ok = false; plan.reason = 'Unknown building.'; return plan; }
+  plan.cost = spec.cost + plan.clearTrees.length * BALANCE.costs.bulldoze.tree;
+  if (!sandbox && spec.unlockYear && year < spec.unlockYear) {
+    plan.ok = false;
+    plan.reason = `Available in ${spec.unlockYear}.`;
+  }
+  const touches = (pred: (tx: number, ty: number) => boolean) => {
+    for (let k = -1; k <= spec.size; k++) {
+      for (const [tx, ty] of [[x + k, y - 1], [x + k, y + spec.size], [x - 1, y + k], [x + spec.size, y + k]]) {
+        if (inBounds(m.n, tx, ty) && pred(tx, ty)) return true;
+      }
+    }
+    return false;
+  };
+  if (plan.ok && spec.needsWater && !touches((tx, ty) => isWaterTile(m, tx, ty))) { plan.ok = false; plan.reason = `${spec.name} must be built right next to water.`; }
+  if (plan.ok && spec.needsRail && !touches((tx, ty) => m.rail[ty * m.n + tx] !== 0)) { plan.ok = false; plan.reason = `${spec.name} must touch a rail line.`; }
   return plan;
 }

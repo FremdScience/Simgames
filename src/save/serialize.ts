@@ -50,6 +50,15 @@ export function serializeState(state: CityState, population = state.stats.popula
     transport: encodeTA(state.transport),
     zones: encodeTA(state.zones),
     power: encodeTA(state.power),
+    pipes: encodeTA(state.pipes),
+    rail: encodeTA(state.rail),
+    subway: encodeTA(state.subway),
+    highway: encodeTA(state.highway),
+    onramp: encodeTA(state.onramp),
+    oneway: encodeTA(state.oneway),
+    traffic: encodeTA(state.traffic),
+    crime: encodeTA(state.crime),
+    watered: encodeTA(state.watered),
     bldg: encodeTA(state.bldg),
     landValue: encodeTA(state.landValue),
     pollution: encodeTA(state.pollution),
@@ -100,10 +109,19 @@ export function deserializeState(save: SaveFile): CityState {
   const transport = decodeTA(s.transport) as Uint8Array;
   const zones = decodeTA(s.zones) as Uint8Array;
   const power = decodeTA(s.power) as Uint8Array;
+  const pipes = decodeTA(s.pipes) as Uint8Array;
+  const rail = decodeTA(s.rail) as Uint8Array;
+  const subway = decodeTA(s.subway) as Uint8Array;
+  const highway = decodeTA(s.highway) as Uint8Array;
+  const onramp = decodeTA(s.onramp) as Uint8Array;
+  const oneway = decodeTA(s.oneway) as Uint8Array;
+  const traffic = decodeTA(s.traffic) as Uint8Array;
+  const crime = decodeTA(s.crime) as Uint8Array;
+  const watered = decodeTA(s.watered) as Uint8Array;
   const bldg = decodeTA(s.bldg) as Uint32Array;
   const landValue = decodeTA(s.landValue) as Uint8Array;
   const pollution = decodeTA(s.pollution) as Uint8Array;
-  if (heights.length !== (n + 1) * (n + 1) || trees.length !== n * n || bldg.length !== n * n || power.length !== n * n) {
+  if (heights.length !== (n + 1) * (n + 1) || trees.length !== n * n || bldg.length !== n * n || power.length !== n * n || pipes.length !== n * n) {
     throw new Error('Save file is damaged (map layers have the wrong size).');
   }
   const buildings = new Map<number, Building>();
@@ -121,6 +139,15 @@ export function deserializeState(save: SaveFile): CityState {
     transport,
     zones,
     power,
+    pipes,
+    rail,
+    subway,
+    highway,
+    onramp,
+    oneway,
+    traffic,
+    crime,
+    watered,
     bldg,
     landValue,
     pollution,

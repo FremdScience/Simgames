@@ -1,7 +1,7 @@
 /** Main-thread handle to the simulation worker. */
 import type { SpeedName } from '../config/balance';
-import type { Command, CommandResult, FromWorker, GameEvent, HudStats, QueryResult, WorldDelta, WorldInit } from '../shared/protocol';
-import type { GameMessage, NewGameParams } from '../shared/types';
+import type { Command, CommandResult, DataMapKind, FromWorker, GameEvent, HudStats, QueryResult, WorldDelta, WorldInit } from '../shared/protocol';
+import type { GameMessage, MonthlyRecord, NewGameParams } from '../shared/types';
 import type { SaveFile } from '../save/serialize';
 
 export interface SimHandlers {
@@ -20,6 +20,8 @@ export class SimClient {
   private pending = new Map<number, (r: CommandResult) => void>();
   private snapshots = new Map<number, (s: SaveFile) => void>();
   private queries = new Map<number, (r: QueryResult | null) => void>();
+  private maps = new Map<number, (v: Uint8Array) => void>();
+  private histories = new Map<number, (h: MonthlyRecord[]) => void>();
 
   constructor(private h: SimHandlers) {
     this.worker = new Worker(new URL('../sim/worker.ts', import.meta.url), { type: 'module' });
@@ -39,6 +41,18 @@ export class SimClient {
         const cb = this.queries.get(m.reqId);
         this.queries.delete(m.reqId);
         cb?.(m.result);
+        break;
+      }
+      case 'dataMap': {
+        const cb = this.maps.get(m.reqId);
+        this.maps.delete(m.reqId);
+        cb?.(m.values);
+        break;
+      }
+      case 'history': {
+        const cb = this.histories.get(m.reqId);
+        this.histories.delete(m.reqId);
+        cb?.(m.history);
         break;
       }
       case 'error': this.h.error(m.message); break;
@@ -70,6 +84,22 @@ export class SimClient {
     return new Promise((resolve) => {
       this.pending.set(id, resolve);
       this.worker.postMessage({ type: 'cmd', id, cmd });
+    });
+  }
+
+  dataMap(map: DataMapKind): Promise<Uint8Array> {
+    const reqId = this.nextId++;
+    return new Promise((resolve) => {
+      this.maps.set(reqId, resolve);
+      this.worker.postMessage({ type: 'dataMap', reqId, map });
+    });
+  }
+
+  history(): Promise<MonthlyRecord[]> {
+    const reqId = this.nextId++;
+    return new Promise((resolve) => {
+      this.histories.set(reqId, resolve);
+      this.worker.postMessage({ type: 'history', reqId });
     });
   }
 

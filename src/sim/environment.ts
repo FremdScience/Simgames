@@ -1,6 +1,7 @@
 /** Pollution and land value maps, recomputed once a month. */
 import { BALANCE } from '../config/balance';
 import { isWaterTile, tileCorners } from '../shared/terrain';
+import type { CoverageMaps } from './services';
 import type { CityState } from './state';
 
 const STAGES = BALANCE.zones.constructionStages;
@@ -33,16 +34,22 @@ export function updatePollution(state: CityState): void {
   const n = state.n;
   const emit = new Float32Array(n * n);
   const P = BALANCE.pollution;
+  // Educated cities attract cleaner, high-tech industry.
+  const clean = 1 - BALANCE.services.effects.educationCleaner * Math.min(1, state.stats.education / 100);
   for (const b of state.buildings.values()) {
     let e = 0;
     if (b.plant) e = BALANCE.power.plants[b.plant].pollution;
+    else if (b.zone === 'civic') e = BALANCE.civic[b.kind]?.pollution ?? 0;
     else if (b.stage >= STAGES && !b.abandoned) {
-      if (b.zone === 'ind') e = P.industry[b.density] * (0.3 + 0.7 * b.occupancy);
+      if (b.zone === 'ind') e = P.industry[b.density] * (0.3 + 0.7 * b.occupancy) * clean;
       else if (b.zone === 'com') e = P.commerce[b.density] * b.occupancy;
     }
     if (e <= 0) continue;
     for (let dy = 0; dy < b.size; dy++) for (let dx = 0; dx < b.size; dx++) emit[(b.y + dy) * n + b.x + dx] += e;
   }
+  // Car exhaust from congested roads and highways.
+  const TP = BALANCE.transport.trafficPollution;
+  for (let i = 0; i < n * n; i++) if (state.traffic[i]) emit[i] += Math.min(2, state.traffic[i] / 128) * TP;
   // Two blur passes ≈ a soft gaussian plume; scale so a lone factory still reads clearly nearby.
   const r = P.spread;
   const spread = blur(blur(emit, n, r), n, r);
@@ -50,7 +57,8 @@ export function updatePollution(state: CityState): void {
   for (let i = 0; i < n * n; i++) state.pollution[i] = Math.min(255, Math.round(spread[i] * k));
 }
 
-export function updateLandValue(state: CityState): void {
+export function updateLandValue(state: CityState, cov: CoverageMaps | null = null): void {
+  const E = BALANCE.services.effects;
   const n = state.n;
   const L = BALANCE.landValue;
   const WL = state.waterLevel;
@@ -97,6 +105,8 @@ export function updateLandValue(state: CityState): void {
       v += L.treeBonus * Math.min(1, trees / 4);
       if (hasDowntown) v += L.downtownBonus * Math.max(0, 1 - Math.hypot(x - cx, y - cy) / reach);
       v -= state.pollution[ti] * L.pollutionWeight;
+      v -= state.crime[ti] * E.landValueCrime;
+      if (cov) v += cov.parks[ti] - cov.nuisance[ti] * E.landValueNuisance;
       state.landValue[ti] = Math.max(1, Math.min(255, Math.round(v)));
     }
   }

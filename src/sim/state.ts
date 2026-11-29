@@ -24,6 +24,24 @@ export interface CityState {
   zones: Uint8Array;
   /** Power line layer (1 = line). */
   power: Uint8Array;
+  /** Underground water pipes (1 = pipe). */
+  pipes: Uint8Array;
+  /** Rail layer (1 = track). */
+  rail: Uint8Array;
+  /** Underground subway tunnels (1 = tunnel). */
+  subway: Uint8Array;
+  /** Elevated highway layer (1 = highway). */
+  highway: Uint8Array;
+  /** On-ramps: road tiles linked to an adjacent highway (1). */
+  onramp: Uint8Array;
+  /** One-way road direction (world dir 0..3) for one-way road tiles. */
+  oneway: Uint8Array;
+  /** Congestion 0..255 per road/highway tile (derived monthly, saved for visuals). */
+  traffic: Uint8Array;
+  /** Crime 0..255 per tile (derived monthly). */
+  crime: Uint8Array;
+  /** 1 where a tile receives water (derived every few days; saved so loads stay deterministic). */
+  watered: Uint8Array;
   bldg: Uint32Array;
   /** Derived each month but saved so a loaded city looks the same immediately. */
   landValue: Uint8Array;
@@ -50,23 +68,35 @@ export interface CityState {
 }
 
 export function emptyReport(): MonthReport {
-  return { resTax: 0, comTax: 0, indTax: 0, roads: 0, power: 0, loans: 0, construction: 0 };
+  return {
+    resTax: 0, comTax: 0, indTax: 0, roads: 0, power: 0, loans: 0, construction: 0,
+    police: 0, fire: 0, health: 0, education: 0, parks: 0, utilities: 0, transit: 0,
+  };
 }
 
 export function emptyStats(): CityStats {
-  return { population: 0, comJobs: 0, indJobs: 0, workforce: 0, unemployment: 0, powerSupply: 0, powerDemand: 0, unpowered: 0, avgLandValue: 0, avgPollution: 0 };
+  return {
+    population: 0, comJobs: 0, indJobs: 0, workforce: 0, unemployment: 0, powerSupply: 0, powerDemand: 0, unpowered: 0,
+    avgLandValue: 0, avgPollution: 0, crime: 0, fireRisk: 0, health: 50, education: 20, lifeExpectancy: 60,
+    waterSupply: 0, waterDemand: 0, waterTreated: 0, dry: 0, garbageMade: 0, garbageCapacity: 0, garbageBacklog: 0,
+    traffic: 0, commute: 0, transitRiders: 0, inmates: 0, jailCapacity: 0, hasSeaport: false, airport: 0,
+  };
 }
 
 export function defaultGoalState(): GoalState {
   return {
     milestones: 0, approvalMonths: 0, bankruptMonths: 0, lowApprovalMonths: 0, keepPlaying: false, canLoseAfterWin: false,
     wonDay: null, lostReason: null, healthyStreak: 0, pendingReward: null, boostMonths: 0, emergencyLoanDay: null,
+    waterGraceMonths: 0,
   };
 }
 
 export function defaultBudget(): Budget {
   const t = BALANCE.taxes.default;
-  return { tax: { res: t, com: t, ind: t }, funding: { roads: 100, power: 100 } };
+  return {
+    tax: { res: t, com: t, ind: t },
+    funding: { roads: 100, power: 100, police: 100, fire: 100, health: 100, education: 100, parks: 100, utilities: 100, transit: 100 },
+  };
 }
 
 export function createCityState(params: NewGameParams): CityState {
@@ -93,6 +123,15 @@ export function createCityState(params: NewGameParams): CityState {
     transport: new Uint8Array(n * n),
     zones: new Uint8Array(n * n),
     power: new Uint8Array(n * n),
+    pipes: new Uint8Array(n * n),
+    rail: new Uint8Array(n * n),
+    subway: new Uint8Array(n * n),
+    highway: new Uint8Array(n * n),
+    onramp: new Uint8Array(n * n),
+    oneway: new Uint8Array(n * n),
+    traffic: new Uint8Array(n * n),
+    crime: new Uint8Array(n * n),
+    watered: new Uint8Array(n * n),
     bldg: new Uint32Array(n * n),
     landValue: new Uint8Array(n * n),
     pollution: new Uint8Array(n * n),
@@ -127,3 +166,13 @@ export function dateOf(state: Pick<CityState, 'day' | 'meta'>): { year: number; 
 }
 
 export const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Monthly tax income in a report. */
+export function reportIncome(r: MonthReport): number {
+  return r.resTax + r.comTax + r.indTax;
+}
+
+/** Monthly running costs in a report (everything except one-off construction). */
+export function reportUpkeep(r: MonthReport): number {
+  return r.roads + r.power + r.loans + r.police + r.fire + r.health + r.education + r.parks + r.utilities + r.transit;
+}

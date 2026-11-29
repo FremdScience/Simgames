@@ -16,6 +16,12 @@ export interface MapLayers {
   bldg: Uint32Array; // n^2
   zones: Uint8Array; // n^2
   power: Uint8Array; // n^2
+  pipes: Uint8Array; // n^2 (underground)
+  rail: Uint8Array; // n^2
+  subway: Uint8Array; // n^2 (underground)
+  highway: Uint8Array; // n^2 (elevated)
+  onramp: Uint8Array; // n^2
+  oneway: Uint8Array; // n^2 world dir for one-way roads
 }
 
 export function cornerIndex(n: number, cx: number, cy: number): number {
@@ -91,8 +97,17 @@ export function cornerLockedBy(m: MapLayers, ci: number, isLockedTile: (ti: numb
   return false;
 }
 
-export function tileHasStructure(m: Pick<MapLayers, 'transport' | 'bldg' | 'power'>, ti: number): boolean {
-  return m.transport[ti] !== 0 || m.bldg[ti] !== 0 || m.power[ti] !== 0;
+/** Empty structure layers for a map of size n (for previews and tests). */
+export function blankLayers(n: number): Omit<MapLayers, 'n' | 'waterLevel' | 'heights' | 'trees'> {
+  const u8 = () => new Uint8Array(n * n);
+  return {
+    transport: u8(), zones: u8(), power: u8(), pipes: u8(), rail: u8(), subway: u8(), highway: u8(), onramp: u8(), oneway: u8(),
+    bldg: new Uint32Array(n * n),
+  };
+}
+
+export function tileHasStructure(m: Pick<MapLayers, 'transport' | 'bldg' | 'power'> & Partial<Pick<MapLayers, 'rail' | 'highway'>>, ti: number): boolean {
+  return m.transport[ti] !== 0 || m.bldg[ti] !== 0 || m.power[ti] !== 0 || (m.rail?.[ti] ?? 0) !== 0 || (m.highway?.[ti] ?? 0) !== 0;
 }
 
 /**

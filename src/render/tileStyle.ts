@@ -80,6 +80,19 @@ export function roadViewMask(m: MapLayers, x: number, y: number, r: Rotation): n
   return mask;
 }
 
+/** Connection mask in view space for any network layer (rail, highway, pipes...). */
+export function layerViewMask(layer: Uint8Array, m: MapLayers, x: number, y: number, r: Rotation): number {
+  const n = m.n;
+  let mask = 0;
+  for (let vd = 0; vd < 4; vd++) {
+    const d = dirFromView(vd, r);
+    const nx = x + DIR_DX[d], ny = y + DIR_DY[d];
+    if (nx < 0 || ny < 0 || nx >= n || ny >= n) continue;
+    if (layer[ny * n + nx] !== 0) mask |= 1 << vd;
+  }
+  return mask;
+}
+
 /** For a ramp road tile: the view direction that goes uphill, or -1 if flat. */
 export function roadRampDir(m: MapLayers, x: number, y: number, r: Rotation): number {
   const { bits } = viewSlope(m, x, y, r);

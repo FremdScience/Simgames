@@ -15,6 +15,12 @@ it.runIf(process.env.GEN_FIXTURES === '1')('generate fixture for current save ve
   e.apply({ type: 'foundCity' });
   e.apply({ type: 'road', x0: 5, y0: 30, x1: 50, y1: 30 });
   e.apply({ type: 'plop', zone: 'res', density: 1, x: 10, y: 31, size: 1 });
+  // Phase 2/3 layers (v3+): pipes, a pump, rail and a service building.
+  e.apply({ type: 'zone', x0: 12, y0: 31, x1: 20, y1: 34, zone: 'res', density: 2 });
+  e.apply({ type: 'civic', kind: 'water-pump', x: 21, y: 31 });
+  e.apply({ type: 'underground', layer: 'pipes', x0: 10, y0: 35, x1: 22, y1: 35 });
+  e.apply({ type: 'rail', x0: 30, y0: 20, x1: 30, y1: 40 });
+  e.apply({ type: 'civic', kind: 'police', x: 24, y: 31 });
   for (let i = 0; i < 400; i++) e.tick();
   const bytes = await encodeSaveFile(serializeState(e.syncState()));
   writeFileSync(new URL(`./fixtures/v${SAVE_VERSION}-small-city.simbuilder.b64`, import.meta.url), Buffer.from(bytes).toString('base64'));

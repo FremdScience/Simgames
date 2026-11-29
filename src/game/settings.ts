@@ -5,10 +5,12 @@ export interface GlobalSettings {
   quality: Quality;
   edgeScroll: boolean;
   showFps: boolean;
+  /** Keyboard / edge scroll speed multiplier (0.5..2.5). */
+  scrollSpeed: number;
 }
 
 const KEY = 'simbuilder.settings.v1';
-const DEFAULTS: GlobalSettings = { quality: 'high', edgeScroll: false, showFps: false };
+const DEFAULTS: GlobalSettings = { quality: 'high', edgeScroll: false, showFps: false, scrollSpeed: 1 };
 
 export function loadSettings(): GlobalSettings {
   try {
