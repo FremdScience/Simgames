@@ -6,12 +6,16 @@ const KEYS: [string, string][] = [
   ['Arrows / WASD', 'Pan the map'],
   ['Mouse wheel, + / -', 'Zoom'],
   ['Q / E', 'Rotate the map'],
-  ['R', 'Road tool'],
+  ['R', 'Road tool (press again to cycle street, road, avenue, one-way, highway)'],
   ['Z', 'Zone tool (choose type in the Zones menu)'],
   ['P', 'Power line tool'],
   ['B', 'Bulldozer'],
   ['I', 'Query tool: click anything to see what it needs'],
   ['T', 'Plant trees'],
+  ['U', 'Underground view (water pipes and subways)'],
+  ['M', 'Data maps on/off'],
+  ['G', 'Graphs'],
+  ['C', 'City Hall: advisors, ordinances, petitions, deals'],
   ['[ / ]', 'Brush size (landscape tools)'],
   ['Esc', 'Back to pan tool'],
   ['Ctrl+Z', 'Undo last action (up to 10)'],
@@ -29,7 +33,7 @@ export function HelpWindow() {
           <div class="help-grid">
             {KEYS.map(([k, v]) => <><kbd>{k}</kbd><span>{v}</span></>)}
           </div>
-          <p class="muted" style={{ fontSize: 12 }}>Getting started: build a road, zone residential and some industrial land beside it, then build a power plant and run a power line to the zones. Power passes through zones, buildings and power lines, and across a road when both sides are developed. Watch the RCI bars to see what the city needs, and use the query tool on anything that is not growing.</p>
+          <p class="muted" style={{ fontSize: 12 }}>Getting started: build a road, zone residential and some industrial land beside it, then build a power plant and run a power line to the zones. Power passes through zones, buildings and power lines, and across a road when both sides are developed. Watch the RCI bars to see what the city needs, and use the query tool on anything that is not growing. Medium and dense zones need water (pumps plus pipes in the underground view). When you're unsure what to do next, open City Hall and ask the advisors.</p>
           <div class="row-actions"><button class="btn" onClick={close}>Close</button></div>
         </div>
       </div>

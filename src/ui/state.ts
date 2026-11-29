@@ -7,8 +7,10 @@ import { type GlobalSettings, loadSettings } from '../game/settings';
 
 export type Screen = 'menu' | 'newgame' | 'loading' | 'game';
 export type ToolId = 'pan' | 'query' | 'bulldoze' | 'road' | 'raise' | 'lower' | 'level' | 'water' | 'treesAdd' | 'treesRemove' | 'plop'
-  | 'zone' | 'dezone' | 'powerLine' | 'plant' | 'rail' | 'pipe' | 'subway' | 'onramp' | 'civic';
-export type DialogId = null | 'save' | 'load' | 'settings' | 'menu' | 'help' | 'gallery' | 'budget' | 'graphs';
+  | 'zone' | 'dezone' | 'powerLine' | 'plant' | 'rail' | 'pipe' | 'subway' | 'onramp' | 'civic' | 'business';
+export type DialogId = null | 'save' | 'load' | 'settings' | 'menu' | 'help' | 'gallery' | 'budget' | 'graphs' | 'cityhall';
+/** Which City Hall tab is showing. */
+export const cityHallTab = signal<'advisors' | 'ordinances' | 'petitions' | 'deals'>('advisors');
 
 export interface ToolState {
   id: ToolId;
@@ -19,6 +21,8 @@ export interface ToolState {
   road: RoadKind;
   /** Service, utility, park or transit building to place (BALANCE.civic key). */
   civic: string;
+  /** Signed business deal being placed (BALANCE.business key). */
+  business: string;
 }
 
 export interface Toast {
@@ -32,7 +36,7 @@ export const loadingText = signal('Loading…');
 export const stats = signal<HudStats | null>(null);
 export const tool = signal<ToolState>({
   id: 'pan', brush: 1, plop: { zone: 'res', density: 1, size: 1 }, zone: { kind: 'res', density: 1 }, plant: 'coal',
-  road: 'road', civic: 'police',
+  road: 'road', civic: 'police', business: '',
 });
 /** A game message as the UI tracks it (id = arrival order, for the scrolling ticker). */
 export interface UiMessage extends GameMessage {

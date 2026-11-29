@@ -4,7 +4,8 @@ An original browser city-builder in the spirit of the late-90s classics: isometr
 smooth zoom, terraforming, roads, and (in later phases) zoning, utilities, services, traffic, disasters and more.
 Every sprite is generated in code by a tiny software 3D renderer — there are no image files.
 
-**Status: Phase 3** (utilities and services, transportation and traffic, on top of zoning, power, budget and goals).
+**Status: Phase 4** (city management: ordinances, advisors, petitions, neighbor and business deals, on top of
+utilities, services, transportation, zoning, power, budget and goals).
 See [Roadmap](#roadmap).
 
 ![A Phase 3 town: houses, shops, a police station, an avenue bridge and industry across the river](docs/screenshots/phase3-town.png)
@@ -48,6 +49,7 @@ On a free GitHub plan the repository must be public for Pages to work.
 | `U` | Underground view (water pipes, subway tunnels, water coverage) |
 | `M` | Data maps on/off (pick one from the map button: crime, pollution, traffic, coverage…) |
 | `G` | Graphs window |
+| `C` | City Hall: advisors, ordinances, petitions and deals |
 | ⚡ / 💧 buttons (top bar) | Appear when buildings lack power or water: click to jump to the next one |
 | Click the news ticker | Message log (tips, news and warnings you may have missed) |
 | `[` / `]` | Brush size for landscape tools |
@@ -80,6 +82,19 @@ On a free GitHub plan the repository must be public for Pages to work.
    international airport). Commuters really drive to jobs: the **traffic** data map shows congestion.
 10. Watch the **RCI bars** (hover for the reasons), the **approval** rating, the **Budget** window (taxes, department
     funding, loans) and the **Graphs**. Click anything with the **query tool** to see what it needs and why.
+11. **City Hall** (`C`, or click the approval rating):
+    - **Advisors**: seven advisors read your city's numbers and tell you what needs attention, each with a "show me"
+      button. The top of the tab lists the biggest reasons behind your approval rating.
+    - **Ordinances**: 25 city laws (sales tax, legalized gambling, neighborhood watch, youth curfew, free clinics,
+      reading campaign, curbside recycling, Clean Air Act, carpool incentives, tourism campaign and more). Each has a
+      monthly cost or income that scales with population, and real effects. They unlock as the city grows.
+    - **Petitions**: citizens ask for things (lower a tax, build a school, pass an ordinance). Agreeing and keeping your
+      word raises approval; declining or breaking a promise lowers it.
+    - **Deals**: four neighboring towns, one on each map edge, make offers every January to buy or sell power and
+      water, or to take or send garbage. Connect a power line, pipe or road to that edge of the map. Missing two
+      deliveries in a row, or cancelling, costs a penalty. Businesses (a casino, a prison, a toxic waste facility,
+      a military test range, a mega mall) also offer monthly payments with real downsides; accept one and place it.
+12. The **news ticker** reports milestones, firsts, problems and local color. Click it for the message log.
 
 ### Winning and losing
 
@@ -151,7 +166,8 @@ GEN_FIXTURES=1 npx vitest run tests/gen-fixtures.test.ts
 4. **Phase 3** ✅ streets/roads/avenues/one-way roads, elevated highways with on-ramps, bridges, rail with stations
    and freight yards, subways, buses, seaports and airports that gate big industry and commerce, commuter traffic
    simulation, moving cars and trains. (Tunnels are deferred: see `docs/DECISIONS.md`.)
-5. **Phase 4** ordinances, advisors, petitioners, news ticker, neighbor & business deals.
+5. **Phase 4** ✅ ordinances, advisors, petitions, an event-driven news ticker, approval reasons, neighbor deals
+   (power, water, garbage) and business deals.
 6. **Phase 5** reward buildings, landmarks, arcologies, disasters & emergency response.
 7. **Phase 6** day/night lighting, more variety, sound & music, settings, performance, tutorial tips.
 8. **Phase 7** (optional) wealth levels, region map, **scenarios** (e.g. revive a polluted factory town, an island

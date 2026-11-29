@@ -103,9 +103,21 @@ describe('migrations', () => {
     expect(Number.isFinite(s.stats.crime)).toBe(true);
   });
 
+  it('v3 saves migrate: neighbors, empty ordinances and deals, new report categories', async () => {
+    const bytes = new Uint8Array(Buffer.from(readFileSync(new URL('./fixtures/v3-small-city.simbuilder.b64', import.meta.url), 'utf8'), 'base64'));
+    const e = new Engine(deserializeState(await decodeSaveFile(bytes)));
+    const p = e.state.policy;
+    expect(p.neighbors.length).toBe(4);
+    expect(p.ordinances).toEqual([]);
+    expect(p.deals).toEqual([]);
+    expect(p.nextPetitionDay).toBeGreaterThan(e.state.day);
+    expect(e.state.lastReport.dealIncome).toBe(0);
+    for (let i = 0; i < 90; i++) e.tick();
+  });
+
   it('every committed fixture save still loads', async () => {
     // Fixtures are stored base64-encoded (text) copies of real .simbuilder files.
-    const fixtures = ['v1-small-city.simbuilder.b64', 'v2-small-city.simbuilder.b64', 'v3-small-city.simbuilder.b64'];
+    const fixtures = ['v1-small-city.simbuilder.b64', 'v2-small-city.simbuilder.b64', 'v3-small-city.simbuilder.b64', 'v4-small-city.simbuilder.b64'];
     for (const f of fixtures) {
       const bytes = new Uint8Array(Buffer.from(readFileSync(new URL(`./fixtures/${f}`, import.meta.url), 'utf8'), 'base64'));
       const save = await decodeSaveFile(bytes);

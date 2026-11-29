@@ -21,8 +21,8 @@ export function BudgetWindow() {
   const close = () => (dialog.value = null);
   if (!s) return null;
   const r = s.report;
-  const income = r.resTax + r.comTax + r.indTax;
-  const expenses = r.roads + r.power + r.loans + DEPTS.reduce((a, d) => a + r[d], 0);
+  const income = r.resTax + r.comTax + r.indTax + r.ordinanceIncome + r.dealIncome + r.businessIncome;
+  const expenses = r.roads + r.power + r.loans + DEPTS.reduce((a, d) => a + r[d], 0) + r.ordinances + r.deals;
   const net = income - expenses;
   const send = (cmd: Parameters<NonNullable<typeof active>['command']>[0]) => active?.command(cmd);
   const sandbox = s.difficulty === 'sandbox';
@@ -48,10 +48,15 @@ export function BudgetWindow() {
                   {row('Residential taxes', r.resTax)}
                   {row('Commercial taxes', r.comTax)}
                   {row('Industrial taxes', r.indTax)}
+                  {r.ordinanceIncome > 0 && row('Ordinance income', r.ordinanceIncome)}
+                  {r.dealIncome > 0 && row('Neighbor deals', r.dealIncome)}
+                  {r.businessIncome > 0 && row('Business deals', r.businessIncome)}
                   <tr class="sum"><td>Income</td><td class="num">{money(income)}</td><td class="num muted">{money(income * 12)}</td></tr>
                   {row('Road upkeep', r.roads, true)}
                   {row('Power plants', r.power, true)}
                   {DEPTS.filter((d) => r[d] > 0).map((d) => row(BALANCE.services.depts[d], r[d], true))}
+                  {r.ordinances > 0 && row('Ordinances', r.ordinances, true)}
+                  {r.deals > 0 && row('Neighbor deals', r.deals, true)}
                   {row('Loan payments', r.loans, true)}
                   <tr class="sum"><td>Running costs</td><td class="num negv">-{money(expenses)}</td><td class="num muted">-{money(expenses * 12)}</td></tr>
                   <tr class="sum big"><td>Net</td><td class={`num ${net < 0 ? 'negv' : 'posv'}`}>{net >= 0 ? '+' : ''}{money(net)}</td><td class="num muted">{net >= 0 ? '+' : ''}{money(net * 12)}</td></tr>
@@ -59,7 +64,7 @@ export function BudgetWindow() {
               </table>
               <p class="muted" style={{ fontSize: 12 }}>
                 Biggest income: <b>{biggest[0]}</b>. Biggest cost: <b>{costliest[0]}</b>.
-                {r.construction > 0 && <> Construction spending this month (not included above): {money(r.construction)}.</>}
+                {r.construction > 0 && <> One-off spending this month (construction, penalties; not included above): {money(r.construction)}.</>}
                 {net < 0 && <><br />You are losing money each month: raise taxes a little, or cut funding.</>}
               </p>
             </div>

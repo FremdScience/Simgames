@@ -6,7 +6,7 @@ import { MONTH_NAMES } from '../../sim/state';
 import type { ZoneKind } from '../../shared/types';
 import { Icons } from '../icons';
 import {
-  cursorInfo, dataMapSig, dialog, flyout, fps, messages, queryInfo, settings, stats, tool, type ToolId, type UiMessage,
+  cityHallTab, cursorInfo, dataMapSig, dialog, flyout, fps, messages, queryInfo, settings, stats, tool, type ToolId, type UiMessage,
   undergroundSig, zoomLevel,
 } from '../state';
 import { DATA_MAPS } from '../../render/overlays';
@@ -38,7 +38,11 @@ function TopBar() {
   const sandbox = s.difficulty === 'sandbox';
   const speeds: [SpeedName, string][] = [['paused', '❚❚'], ['slow', '▶'], ['medium', '▶▶'], ['fast', '▶▶▶'], ['cheetah', '⚡']];
   const r = s.report;
-  const net = r.resTax + r.comTax + r.indTax - r.roads - r.power - r.loans - r.police - r.fire - r.health - r.education - r.parks - r.utilities - r.transit;
+  const net = r.resTax + r.comTax + r.indTax + r.ordinanceIncome + r.dealIncome + r.businessIncome
+    - r.roads - r.power - r.loans - r.police - r.fire - r.health - r.education - r.parks - r.utilities - r.transit - r.ordinances - r.deals;
+  const pol = s.policy;
+  const hallBadge = pol.petitions.filter((p) => p.status === 'open').length + pol.dealOffers.length + (pol.businessOffer ? 1 : 0) + pol.businessPending.length;
+  const openHall = (tab: typeof cityHallTab.value) => { cityHallTab.value = tab; dialog.value = 'cityhall'; };
   const ap = Math.round(s.approval);
   return (
     <div class="panel topbar">
@@ -50,7 +54,7 @@ function TopBar() {
         <span class={`v ${s.funds < 0 ? 'neg' : ''}`}>{sandbox ? '∞' : money(s.funds)}</span>
       </div>
       <div class="stat"><span class="k">Population</span><span class="v">{s.population.toLocaleString()}</span></div>
-      <div class="stat" title="Mayor approval rating">
+      <div class="stat clickable" title={`Mayor approval rating (click for advisors)\n${pol.approvalWhy.join('\n')}`} onClick={() => s.phase !== 'terraform' && openHall('advisors')}>
         <span class="k">Approval</span>
         <span class={`v ${ap < 25 ? 'neg' : ''}`} style={{ color: ap >= 60 ? 'var(--good)' : undefined }}>{ap}%</span>
       </div>
@@ -63,6 +67,10 @@ function TopBar() {
       )}
       <div class="spacer" />
       <button class="btn small" title="Budget, taxes and loans" disabled={s.phase === 'terraform'} onClick={() => (dialog.value = 'budget')}>$ Budget</button>
+      <button class="btn small hall-btn" title="City Hall: advisors, ordinances, petitions and deals (C)" disabled={s.phase === 'terraform'}
+        onClick={() => openHall(pol.petitions.some((p) => p.status === 'open') ? 'petitions' : hallBadge ? 'deals' : 'advisors')}>
+        🏛 City Hall{hallBadge > 0 && <span class="badge">{hallBadge}</span>}
+      </button>
       <div class="seg speed">
         {speeds.map(([sp, label], i) => (
           <button class={`btn ${s.speed === sp ? 'active' : ''}`} disabled={s.phase !== 'running'} title={`${sp} (${i})`}

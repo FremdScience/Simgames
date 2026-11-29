@@ -6,6 +6,7 @@
  */
 import { BALANCE } from '../config/balance';
 import type { Building } from '../shared/types';
+import { cityModifiers } from './policy';
 import { civicNeedsPower, civicSpec, fundingFactor } from './services';
 import type { CityState } from './state';
 
@@ -14,6 +15,8 @@ export interface PowerResult {
   supply: number;
   demand: number;
   unpoweredBuildings: number;
+  /** Neighbor power deals that went through (deal id -> delivered). */
+  dealDelivered: Map<number, boolean>;
 }
 
 const DPY = BALANCE.time.daysPerMonth * BALANCE.time.monthsPerYear;
@@ -81,6 +84,12 @@ export function computePower(state: CityState): PowerResult {
   let unpowered = 0;
   const buildings = state.buildings;
   let compId = 0;
+  // Conservation ordinances scale demand; neighbor deals add or take power at the map edges.
+  const useK = Math.max(0.3, 1 + cityModifiers(state).power);
+  const use = (b: Building) => buildingPowerUse(b) * useK;
+  const neighbors = state.policy?.neighbors ?? [];
+  const pending = (state.policy?.deals ?? []).filter((d) => d.type === 'buyPower' || d.type === 'sellPower');
+  const dealDelivered = new Map<number, boolean>();
   for (let start = 0; start < N; start++) {
     if (comp[start] !== -1 || !conductive(start)) continue;
     // Label one grid.
@@ -89,11 +98,16 @@ export function computePower(state: CityState): PowerResult {
     comp[start] = compId;
     const tiles: number[] = [];
     const ids = new Set<number>();
+    let sides = 0;
     while (head < tail) {
       const ti = queue[head++];
       tiles.push(ti);
       if (bldg[ti]) ids.add(bldg[ti]);
       const x = ti % n, y = (ti - x) / n;
+      if (y === 0) sides |= 1;
+      if (x === n - 1) sides |= 2;
+      if (y === n - 1) sides |= 4;
+      if (x === 0) sides |= 8;
       if (x > 0 && comp[ti - 1] === -1 && conductive(ti - 1)) { comp[ti - 1] = compId; queue[tail++] = ti - 1; }
       if (x < n - 1 && comp[ti + 1] === -1 && conductive(ti + 1)) { comp[ti + 1] = compId; queue[tail++] = ti + 1; }
       if (y > 0 && comp[ti - n] === -1 && conductive(ti - n)) { comp[ti - n] = compId; queue[tail++] = ti - n; }
@@ -107,7 +121,23 @@ export function computePower(state: CityState): PowerResult {
       if (isGenerator(b)) {
         supply += b.plant ? plantOutput(state, b) : generatorOutput(state, b);
         for (let dy = 0; dy < b.size; dy++) for (let dx = 0; dx < b.size; dx++) plantTiles.push((b.y + dy) * n + b.x + dx);
-      } else demand += buildingPowerUse(b);
+      } else demand += use(b);
+    }
+    // Deals on edges this grid touches: purchases add supply; sales only take what's spare.
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const d = pending[i];
+      const side = neighbors[d.neighbor]?.side ?? -1;
+      if (side < 0 || !(sides & (1 << side))) continue;
+      pending.splice(i, 1);
+      if (d.type === 'buyPower') { supply += d.amount; dealDelivered.set(d.id, true); }
+    }
+    for (const d of (state.policy?.deals ?? [])) {
+      if (d.type !== 'sellPower' || dealDelivered.has(d.id)) continue;
+      const side = neighbors[d.neighbor]?.side ?? -1;
+      if (side < 0 || !(sides & (1 << side))) continue;
+      const ok = supply - demand >= d.amount;
+      dealDelivered.set(d.id, ok);
+      if (ok) { supply -= d.amount; demandTotal += d.amount; supplyTotal += d.amount; }
     }
     supplyTotal += supply;
     demandTotal += demand;
@@ -120,7 +150,7 @@ export function computePower(state: CityState): PowerResult {
         const b = buildings.get(id);
         if (!b) continue;
         b.powered = false;
-        if (buildingPowerUse(b) > 0) unpowered++;
+        if (use(b) > 0) unpowered++;
       }
     } else if (supply >= demand) {
       for (const ti of tiles) powered[ti] = 1;
@@ -139,9 +169,9 @@ export function computePower(state: CityState): PowerResult {
           done.add(id);
           const b = buildings.get(id);
           if (b) {
-            const use = buildingPowerUse(b);
-            if (isGenerator(b) || use <= left) { left -= use; setBuilding(b, true); }
-            else { b.powered = false; if (use > 0) unpowered++; }
+            const u = use(b);
+            if (isGenerator(b) || u <= left) { left -= u; setBuilding(b, true); }
+            else { b.powered = false; if (u > 0) unpowered++; }
           }
         } else if (!id && left > 0) powered[ti] = 1;
         const x = ti % n, y = (ti - x) / n;
@@ -152,5 +182,6 @@ export function computePower(state: CityState): PowerResult {
     }
     compId++;
   }
-  return { powered, supply: Math.round(supplyTotal), demand: Math.round(demandTotal), unpoweredBuildings: unpowered };
+  for (const d of state.policy?.deals ?? []) if ((d.type === 'buyPower' || d.type === 'sellPower') && !dealDelivered.has(d.id)) dealDelivered.set(d.id, false);
+  return { powered, supply: Math.round(supplyTotal), demand: Math.round(demandTotal), unpoweredBuildings: unpowered, dealDelivered };
 }

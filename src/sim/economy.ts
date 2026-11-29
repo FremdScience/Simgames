@@ -3,6 +3,7 @@ import { BALANCE } from '../config/balance';
 import type { ZoneKind } from '../shared/types';
 import type { SimCtx } from './ctx';
 import { plantOutput } from './power';
+import { cityModifiers } from './policy';
 import { civicUpkeep } from './services';
 import { type CityState, emptyReport, reportIncome, reportUpkeep } from './state';
 
@@ -101,6 +102,13 @@ export function updateDemand(ctx: SimCtx, c: Census): void {
   if (c.indJobs > TR.portThreshold && !st.hasSeaport) { next.ind += E.demandNoPort; add('ind', E.demandNoPort, 'Big industry needs a seaport or freight rail yard'); }
   if (c.comJobs > TR.airportThreshold && st.airport < 1) { next.com += E.demandNoPort; add('com', E.demandNoPort, 'Big business needs an airport'); }
   else if (c.comJobs > TR.largeAirportThreshold && st.airport < 2) { next.com += E.demandNoPort; add('com', E.demandNoPort, 'Business needs an international airport'); }
+  // Ordinances and business deals.
+  for (const [src, label] of [['ordinances', 'Ordinances'], ['business', 'Business deals']] as const) {
+    const m = cityModifiers(s, src);
+    next.res += m.demandRes; add('res', m.demandRes, label);
+    next.com += m.demandCom; add('com', m.demandCom, label);
+    next.ind += m.demandInd; add('ind', m.demandInd, label);
+  }
   // Blackouts hurt everyone.
   const total = s.buildings.size || 1;
   const dark = s.stats.unpowered / total;
@@ -208,33 +216,71 @@ export function canEmergencyLoan(state: CityState): boolean {
 }
 
 /** Monthly approval rating update. */
+/** Share of residents living outside a service's coverage (0..1). */
+function uncovered(state: CityState, field: Float32Array | undefined, min = 0.12): number {
+  if (!field) return 0;
+  let people = 0, out = 0;
+  for (const b of state.buildings.values()) {
+    if (b.zone !== 'res' || b.abandoned || b.stage < STAGES) continue;
+    const p = b.capacity * b.occupancy;
+    people += p;
+    if (field[(b.y + (b.size >> 1)) * state.n + b.x + (b.size >> 1)] < min) out += p;
+  }
+  return people > 0 ? out / people : 0;
+}
+
+/** Monthly approval rating update, with the reasons behind it. */
 export function updateApproval(ctx: SimCtx, popYearAgo: number): void {
   const s = ctx.state;
   const A = BALANCE.approval;
+  const factors: [number, string][] = [];
+  const f = (v: number, label: string) => { if (Math.abs(v) >= 0.5) factors.push([v, label]); };
   const tax = (s.budget.tax.res + s.budget.tax.com + s.budget.tax.ind) / 3;
-  let target = A.start + (BALANCE.demand.neutralTax - tax) * A.taxWeight;
-  target -= s.stats.unemployment * A.unemploymentWeight;
-  target -= Math.min(A.maxPollutionPenalty, s.stats.avgPollution * A.pollutionWeight);
+  f((BALANCE.demand.neutralTax - tax) * A.taxWeight, tax > BALANCE.demand.neutralTax ? 'High taxes' : 'Low taxes');
+  f(-s.stats.unemployment * A.unemploymentWeight, 'Unemployment');
+  f(-Math.min(A.maxPollutionPenalty, s.stats.avgPollution * A.pollutionWeight), 'Pollution');
   const total = Math.max(1, s.buildings.size);
-  target -= (s.stats.unpowered / total) * A.blackoutWeight;
+  f(-(s.stats.unpowered / total) * A.blackoutWeight, 'Blackouts');
   const ml = Math.max(1, maxLoans(s));
-  target -= (s.loans.length / ml) * A.debtWeight;
-  if (s.funds < 0) target -= 10;
-  if (s.stats.population > popYearAgo * 1.02 && s.stats.population > 200) target += A.growthBonus;
-  if (s.budget.funding.roads < 80) target -= (80 - s.budget.funding.roads) * 0.15;
+  f(-(s.loans.length / ml) * A.debtWeight, 'City debt');
+  if (s.funds < 0) f(-10, 'The city is broke');
+  // Growth cheers people up: the full bonus at 3%+ a year, scaling down smoothly to nothing.
+  if (s.stats.population > 200 && popYearAgo > 0) {
+    const growth = s.stats.population / popYearAgo - 1;
+    f(A.growthBonus * Math.max(0, Math.min(1, growth / 0.03)), 'The city is growing');
+  } else if (s.stats.population > 200) f(A.growthBonus, 'The city is growing');
+  if (s.budget.funding.roads < 80) f(-(80 - s.budget.funding.roads) * 0.15, 'Potholes (low road funding)');
   // Services and city problems.
   const E = BALANCE.services.effects;
   const st = s.stats;
   if (st.population > 0) {
-    target -= Math.min(1.5, st.crime / 128) * E.approvalCrime;
-    target -= garbageProblem(s) * E.approvalGarbage;
-    if (st.commute > E.commuteOk) target -= Math.min(1, (st.commute - E.commuteOk) / 50) * E.approvalCommute;
-    target -= Math.min(1, (st.dry / Math.max(1, s.buildings.size)) * 3) * E.approvalDry;
-    target += ((st.health - 50) / 50) * E.approvalHealth;
-    target += ctx.coverage?.approvalBonus ?? 0;
+    f(-Math.min(1.5, st.crime / 128) * E.approvalCrime, 'Crime');
+    f(-garbageProblem(s) * E.approvalGarbage, 'Garbage piling up');
+    if (st.commute > E.commuteOk) f(-Math.min(1, (st.commute - E.commuteOk) / 50) * E.approvalCommute, 'Long commutes');
+    f(-Math.min(1, (st.dry / Math.max(1, s.buildings.size)) * 3) * E.approvalDry, 'Water shortages');
+    f(((st.health - 50) / 50) * E.approvalHealth, st.health >= 50 ? 'Good health' : 'Poor health');
+    f(ctx.coverage?.approvalBonus ?? 0, 'Parks, museums and stadiums');
+    // Bigger cities expect basic services everywhere (phased in from 3,000 to 8,000 residents).
+    if (st.population > 3000) {
+      const cov = ctx.coverage;
+      const k = Math.min(1, (st.population - 3000) / 5000);
+      f(-uncovered(s, cov?.police) * 4 * k, 'Neighborhoods without police');
+      f(-uncovered(s, cov?.fire) * 3 * k, 'Neighborhoods without fire stations');
+      f(-uncovered(s, cov?.health) * 2 * k, 'Neighborhoods without health care');
+      f(-uncovered(s, cov?.education) * 2 * k, 'Neighborhoods without schools');
+    }
   }
+  f(cityModifiers(s, 'ordinances').approval, 'Ordinances');
+  f(cityModifiers(s, 'business').approval, 'Business deals');
+  f(s.policy.goodwill, s.policy.goodwill >= 0 ? 'Listening to petitions' : 'Ignoring petitions');
+  let target: number = A.start;
+  for (const [v] of factors) target += v;
   target = Math.max(0, Math.min(100, target));
   s.approval = Math.round((s.approval + (target - s.approval) * A.smoothing) * 10) / 10;
+  s.policy.approvalWhy = factors
+    .sort((a, b) => Math.abs(b[0]) - Math.abs(a[0]))
+    .slice(0, 8)
+    .map(([v, t]) => `${v > 0 ? '+' : '−'}${Math.abs(Math.round(v))} ${t}`);
 }
 
 /** Total power output of all plants (for HUD). */

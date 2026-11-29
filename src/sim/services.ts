@@ -6,6 +6,7 @@
 import { BALANCE, type CivicSpec, type Dept } from '../config/balance';
 import { inBounds, isWaterTile } from '../shared/terrain';
 import type { Building } from '../shared/types';
+import { cityModifiers } from './policy';
 import type { CityState } from './state';
 
 const STAGES = BALANCE.zones.constructionStages;
@@ -54,6 +55,8 @@ export interface WaterResult {
   demand: number;
   dry: number;
   treated: number;
+  /** Neighbor water deals that went through (deal id -> delivered). */
+  dealDelivered: Map<number, boolean>;
 }
 
 export function buildingWaterUse(b: Building): number {
@@ -78,6 +81,21 @@ export function computeWater(state: CityState): WaterResult {
     for (let dy = 0; dy < b.size; dy++) for (let dx = 0; dx < b.size; dx++) net[(b.y + dy) * n + b.x + dx] = 1;
   }
   for (let i = 0; i < N; i++) if (state.pipes[i]) net[i] = 1;
+  // Neighbor water deals connect through pipes that reach the map edge on their side.
+  const neighbors = state.policy?.neighbors ?? [];
+  const waterDeals = (state.policy?.deals ?? []).filter((d) => d.type === 'buyWater' || d.type === 'sellWater');
+  const edgeBySide = new Map<number, number[]>();
+  for (const d of waterDeals) {
+    const side = neighbors[d.neighbor]?.side ?? -1;
+    if (side < 0 || edgeBySide.has(side)) continue;
+    const list: number[] = [];
+    for (let k = 0; k < n; k++) {
+      const [x, y] = side === 0 ? [k, 0] : side === 1 ? [n - 1, k] : side === 2 ? [k, n - 1] : [0, k];
+      if (net[y * n + x]) list.push(y * n + x);
+    }
+    edgeBySide.set(side, list);
+  }
+  const edgeStarts = Array.from(edgeBySide.values()).flat();
   // Label pipe networks and measure distance (in pipe steps) from facilities.
   const comp = new Int32Array(N).fill(-1);
   const dist = new Uint16Array(N).fill(65535);
@@ -86,8 +104,7 @@ export function computeWater(state: CityState): WaterResult {
   const fund = fundingFactor(state, 'utilities');
   let treated = 0;
   let compId = 0;
-  for (const { b } of facilities) {
-    const start = b.y * n + b.x;
+  for (const start of [...facilities.map(({ b }) => b.y * n + b.x), ...edgeStarts]) {
     if (comp[start] !== -1) continue;
     let head = 0, tail = 0;
     queue[tail++] = start;
@@ -110,9 +127,23 @@ export function computeWater(state: CityState): WaterResult {
     if (b.kind === 'water-pump' && touchesWater(state, b.x, b.y, b.size)) cap *= 2;
     supplyByComp[c] += cap;
   }
+  // Purchased water enters the network at the edge.
+  const dealDelivered = new Map<number, boolean>();
+  /** The pipe network touching a neighbor's edge (the first one found), or -1. */
+  const sideComp = (side: number | undefined): number => {
+    for (const t of edgeBySide.get(side ?? -1) ?? []) if (comp[t] >= 0) return comp[t];
+    return -1;
+  };
+  for (const d of waterDeals) {
+    if (d.type !== 'buyWater') continue;
+    const c = sideComp(neighbors[d.neighbor]?.side);
+    dealDelivered.set(d.id, c >= 0);
+    if (c >= 0) supplyByComp[c] += d.amount;
+  }
   // Pipe distance from facility tiles (multi-source BFS within each network).
   {
     let head = 0, tail = 0;
+    for (const t of edgeStarts) if (dist[t] !== 0) { dist[t] = 0; queue[tail++] = t; }
     for (const { b } of facilities) {
       for (let dy = 0; dy < b.size; dy++) for (let dx = 0; dx < b.size; dx++) {
         const ti = (b.y + dy) * n + b.x + dx;
@@ -152,8 +183,9 @@ export function computeWater(state: CityState): WaterResult {
   // Allocate supply to buildings nearest the facilities first.
   const consumers: { b: Building; use: number; c: number; d: number }[] = [];
   let demand = 0;
+  const useK = Math.max(0.3, 1 + cityModifiers(state).water);
   for (const b of state.buildings.values()) {
-    const use = buildingWaterUse(b);
+    const use = buildingWaterUse(b) * useK;
     let best = 65535, c = -1;
     for (let dy = 0; dy < b.size; dy++) for (let dx = 0; dx < b.size; dx++) {
       const t = (b.y + dy) * n + b.x + dx;
@@ -174,7 +206,15 @@ export function computeWater(state: CityState): WaterResult {
     if (!ok && use > 0) dry++;
   }
   for (let i = 0; i < N; i++) if (reachComp[i] >= 0 && supplyByComp[reachComp[i]] > 0) watered[i] = 1;
-  return { watered, supply: Math.round(supplyByComp.reduce((a, v) => a + v, 0)), demand: Math.round(demand), dry, treated };
+  // Water sales only take what the city doesn't need.
+  for (const d of waterDeals) {
+    if (d.type !== 'sellWater') continue;
+    const c = sideComp(neighbors[d.neighbor]?.side);
+    const ok = c >= 0 && left[c] >= d.amount;
+    if (ok) { left[c] -= d.amount; demand += d.amount; }
+    dealDelivered.set(d.id, ok);
+  }
+  return { watered, supply: Math.round(supplyByComp.reduce((a, v) => a + v, 0)), demand: Math.round(demand), dry, treated, dealDelivered };
 }
 
 // ------------------------------------------------------------------ garbage
@@ -197,18 +237,20 @@ export function landfillStage(b: Building): number {
   return Math.min(3, Math.floor(((b.fill ?? 0) / cap) * 4));
 }
 
-export function monthlyGarbage(state: CityState, prevBacklog: number): GarbageResult {
+export function monthlyGarbage(state: CityState, prevBacklog: number, importTons = 0, exportTons = 0): GarbageResult {
   let made = 0;
   let recyclers = 0;
   for (const b of state.buildings.values()) {
     made += buildingGarbage(b);
     if (b.kind === 'recycling') recyclers++;
   }
+  made *= Math.max(0.3, 1 + cityModifiers(state).garbage);
   // Each recycling center handles the recyclables of roughly 6,000 tons/month.
   const recycleShare = Math.min(1, (recyclers * 6000) / Math.max(1, made));
   made *= 1 - SV.recyclingCut * recycleShare * fundingFactor(state, 'utilities');
   const fund = fundingFactor(state, 'utilities');
-  let toDispose = made + prevBacklog;
+  // Neighbors' garbage comes in by truck; exported garbage leaves the same way.
+  let toDispose = Math.max(0, made + prevBacklog + importTons - exportTons);
   let burnCap = 0;
   const landfills: Building[] = [];
   for (const b of state.buildings.values()) {
@@ -302,6 +344,11 @@ export function computeCoverage(state: CityState): CoverageMaps {
       default: break;
     }
   }
+  // Business deals that make bad neighbors (prison, toxic dump, test range).
+  for (const b of state.buildings.values()) {
+    const bs = b.zone === 'civic' ? BALANCE.business[b.kind] : undefined;
+    if (bs?.nuisance) stamp(m.nuisance, n, b.x + b.size / 2, b.y + b.size / 2, bs.nuisanceRadius ?? 8, bs.nuisance, 'max');
+  }
   for (let i = 0; i < N; i++) {
     if (m.education[i] > 1) m.education[i] = 1;
     if (m.parks[i] > 60) m.parks[i] = 60;
@@ -331,7 +378,11 @@ export function computeConditions(
   const fireMap = new Uint8Array(N);
   const healthMap = new Uint8Array(N);
   let jailCapacity = 0;
+  const mods = cityModifiers(state);
+  const crimeK = Math.max(0.2, 1 + mods.crime);
+  const fireK = Math.max(0.2, 1 + mods.fireRisk);
   for (const b of state.buildings.values()) {
+    jailCapacity += (b.zone === 'civic' ? BALANCE.business[b.kind]?.jailCapacity : 0) ?? 0;
     const spec = civicSpec(b);
     if (spec?.category === 'jail') jailCapacity += (spec.capacity ?? 0) * fundingFactor(state, 'police');
     // Stations have a few holding cells, so small towns don't need a jail yet.
@@ -350,7 +401,7 @@ export function computeConditions(
       const lv = state.landValue[i] / 255;
       let c = (0.25 + 0.75 * Math.min(1, density)) * (1.25 - lv) * (0.6 + unemployment * 1.5) * (b.abandoned ? 1.6 : b.occupancy + 0.2);
       if (b.zone === 'com') c *= 1.15;
-      raw[i] = Math.min(1.4, c * townSize);
+      raw[i] = Math.min(1.4, c * townSize * crimeK);
       arrests += raw[i] * cov.police[i];
     }
   }
@@ -369,10 +420,10 @@ export function computeConditions(
     if (id) {
       const b = state.buildings.get(id)!;
       const base = b.zone === 'ind' ? 0.75 : b.zone === 'com' ? 0.5 : b.zone === 'res' ? 0.4 : 0.2;
-      const risk = base * (0.5 + 0.5 * b.density / 3) * (1 - 0.9 * cov.fire[i]);
+      const risk = base * (0.5 + 0.5 * b.density / 3) * (1 - 0.9 * cov.fire[i]) * fireK;
       fireMap[i] = Math.round(Math.min(1, risk) * 255);
       fireSum += fireMap[i];
-      const h = Math.max(0, Math.min(1, 0.5 + 0.45 * cov.health[i] + 0.08 * treatedShare - state.pollution[i] / 255 * 0.4));
+      const h = Math.max(0, Math.min(1, 0.5 + 0.45 * cov.health[i] + 0.08 * treatedShare - state.pollution[i] / 255 * 0.4 + mods.health));
       healthMap[i] = Math.round(h * 255);
       if (b.zone === 'res') { healthSum += h * b.capacity * b.occupancy; healthN += b.capacity * b.occupancy; }
     }
@@ -400,7 +451,7 @@ export function updateEducation(state: CityState, cov: CoverageMaps): number {
     sum += cov.education[b.y * state.n + b.x] * people;
     w += people;
   }
-  const target = Math.min(100, (w > 0 ? (sum / w) * 100 : 0) + cov.libraryBoost * 2 + cov.museumBoost * 3 + 10);
+  const target = Math.min(100, (w > 0 ? (sum / w) * 100 : 0) + cov.libraryBoost * 2 + cov.museumBoost * 3 + 10 + cityModifiers(state).education);
   const cur = state.stats.education;
   return Math.round((cur + (target - cur) * SV.educationDrift * 4) * 10) / 10;
 }

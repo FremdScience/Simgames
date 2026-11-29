@@ -78,6 +78,7 @@ export function serializeState(state: CityState, population = state.stats.popula
     report: state.report,
     lastReport: state.lastReport,
     tipsShown: state.tipsShown,
+    policy: state.policy,
   };
   return {
     format: 'simbuilder',
@@ -167,5 +168,6 @@ export function deserializeState(save: SaveFile): CityState {
     report: s.report,
     lastReport: s.lastReport,
     tipsShown: s.tipsShown ?? 0,
+    policy: s.policy,
   };
 }

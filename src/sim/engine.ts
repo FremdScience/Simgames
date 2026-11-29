@@ -31,6 +31,11 @@ import {
   computeWater, landfillStage, monthlyGarbage, updateEducation,
 } from './services';
 import { Traffic } from './traffic';
+import {
+  acceptOffer, cancelDeal, dealsOf, edgeConnections, generateOffers, monthlyDeals,
+} from './deals';
+import { monthlyNews } from './news';
+import { answerBusiness, answerPetition, businessSpec, monthlyPolicy, setOrdinance } from './policy';
 import { type CityState, createCityState, dateOf } from './state';
 import { MAX_TREE_DENSITY } from './terrain/generate';
 
@@ -91,6 +96,8 @@ export class Engine implements SimCtx {
   private trafficChanged = false;
   private waterChanged = false;
   private traffic: Traffic;
+  private powerDeals = new Map<number, boolean>();
+  private waterDeals = new Map<number, boolean>();
   private fireMap: Uint8Array;
   private healthMap: Uint8Array;
   private sim = newTxn(); // scratch txn for simulation-made changes
@@ -144,6 +151,7 @@ export class Engine implements SimCtx {
     const before = new Map<number, boolean | undefined>();
     for (const b of s.buildings.values()) if (buildingWaterUse(b) > 0) before.set(b.id, b.water);
     const w = computeWater(s);
+    this.waterDeals = w.dealDelivered;
     s.watered.set(w.watered);
     s.stats.waterSupply = w.supply;
     s.stats.waterDemand = w.demand;
@@ -217,6 +225,29 @@ export class Engine implements SimCtx {
         return { ok: true };
       }
       case 'undo': return this.cmdUndo();
+      case 'ordinance': {
+        const r = setOrdinance(this, cmd.id, cmd.on);
+        this.policyChanged();
+        return r;
+      }
+      case 'petition': {
+        const r = answerPetition(this, cmd.id, cmd.accept);
+        this.policyChanged();
+        return r;
+      }
+      case 'acceptDeal': {
+        if (this.state.meta.difficulty === 'sandbox') return { ok: false, message: 'Deals are off in Sandbox.' };
+        const r = acceptOffer(this, cmd.offerId);
+        this.policyChanged();
+        return r;
+      }
+      case 'cancelDeal': {
+        const r = cancelDeal(this, cmd.dealId);
+        this.policyChanged();
+        return r;
+      }
+      case 'business': return answerBusiness(this, cmd.accept);
+      case 'placeBusiness': return this.cmdPlaceBusiness(cmd);
       case 'foundCity': return this.cmdFound();
       case 'setAutosave':
         this.state.settings.autosaveYears = Math.max(0, Math.min(50, Math.floor(cmd.years)));
@@ -480,8 +511,13 @@ export class Engine implements SimCtx {
     const s = this.state;
     const plan = planBulldoze(s, cmd.x0, cmd.y0, cmd.x1, cmd.y1, (id) => s.buildings.get(id)?.size ?? 1, cmd.layer ?? 'surface');
     if (!plan.ok) return { ok: true, cost: 0 };
+    // Tearing down a business deal breaks the contract.
+    const broken = plan.buildings.map((id) => s.buildings.get(id)).filter((b): b is Building => !!b && !!businessSpec(b));
+    const penalty = broken.reduce((a, b) => a + businessSpec(b)!.income * BALANCE.businessRules.penaltyMonths, 0);
+    plan.cost += penalty;
     if (!this.canAfford(plan.cost)) return this.notEnough(plan.cost);
     const txn = newTxn();
+    for (const b of broken) this.message('warning', `You broke the ${businessSpec(b)!.name} contract and paid a $${(businessSpec(b)!.income * BALANCE.businessRules.penaltyMonths).toLocaleString()} penalty.`);
     for (const id of plan.buildings) this.removeBuilding(txn, id);
     for (const ti of plan.roads) {
       this.setTransport(txn, ti, TRANSPORT_NONE);
@@ -602,6 +638,9 @@ export class Engine implements SimCtx {
     if (nf) return nf;
     const spec = BALANCE.power.plants[cmd.kind];
     if (!spec) return { ok: false, message: 'Unknown power plant.' };
+    if (cmd.kind === 'nuclear' && s.policy.ordinances.includes('nuclear-free')) {
+      return { ok: false, message: 'The Nuclear-Free Zone ordinance forbids nuclear plants. Repeal it first.' };
+    }
     const plan = planPlant(s, cmd.kind, cmd.x, cmd.y, dateOf(s).year, s.meta.difficulty === 'sandbox');
     if (!plan.ok) return { ok: false, message: plan.reason };
     if (!this.canAfford(plan.cost)) return this.notEnough(plan.cost);
@@ -637,6 +676,47 @@ export class Engine implements SimCtx {
     this.charge(txn, plan.cost);
     this.commit(txn, `Build ${spec.name}`);
     this.markPowerDirty();
+    return { ok: true, cost: txn.cost };
+  }
+
+  private policyChanged(): void {
+    // Ordinances and deals change power and water use, and what reaches the map edges.
+    this.markPowerDirty();
+    this.waterDirty = true;
+    this.coverageDirty = true;
+  }
+
+  private cmdPlaceBusiness(cmd: Extract<Command, { type: 'placeBusiness' }>): CommandResult {
+    const s = this.state;
+    const nf = this.needsFounding();
+    if (nf) return nf;
+    const spec = BALANCE.business[cmd.kind];
+    if (!spec) return { ok: false, message: 'Unknown business.' };
+    if (!s.policy.businessPending.includes(cmd.kind)) return { ok: false, message: `There is no signed ${spec.name} deal waiting for a site.` };
+    const plan = planBuilding(s, cmd.x, cmd.y, spec.size, 0);
+    if (!plan.ok) return { ok: false, message: plan.reason };
+    // The business pays for the building; the city only pays for clearing and leveling the site.
+    if (!this.canAfford(plan.cost)) return this.notEnough(plan.cost);
+    const txn = newTxn();
+    for (const [ci, h] of plan.heights) this.setHeight(txn, ci, h);
+    for (const ti of plan.clearTrees) this.setTree(txn, ti, 0);
+    for (let dy = 0; dy < spec.size; dy++) for (let dx = 0; dx < spec.size; dx++) {
+      const ti = (cmd.y + dy) * s.n + cmd.x + dx;
+      if (s.zones[ti]) this.setZone(txn, ti, 0);
+    }
+    const b: Building = {
+      id: s.nextBuildingId++, kind: cmd.kind, zone: 'civic', density: 1, x: cmd.x, y: cmd.y, size: spec.size,
+      facing: plan.facing, variant: this.rng.int(0, 0xffff), baseHeight: plan.baseHeight, builtDay: s.day,
+      stage: STAGES, stageDay: s.day, capacity: 0, occupancy: 1, abandoned: false, emptyMonths: 0, powered: true,
+    };
+    this.addBuilding(txn, b);
+    this.charge(txn, plan.cost);
+    // Placing a deal can't be undone (the contract is signed): keep it out of the undo stack.
+    this.commit(txn, `Place ${spec.name}`);
+    this.undoStack.pop();
+    s.policy.businessPending = s.policy.businessPending.filter((k) => k !== cmd.kind);
+    this.coverageDirty = true;
+    this.message('news', `The ${spec.name} opens in ${s.meta.cityName}. It will pay the city $${spec.income.toLocaleString()} a month.`);
     return { ok: true, cost: txn.cost };
   }
 
@@ -882,6 +962,7 @@ export class Engine implements SimCtx {
     if (notify) for (const b of s.buildings.values()) before.set(b.id, b.powered);
     const r = computePower(s);
     this.poweredTiles = r.powered;
+    this.powerDeals = r.dealDelivered;
     s.stats.powerSupply = r.supply;
     s.stats.powerDemand = Math.round(r.demand);
     s.stats.unpowered = r.unpoweredBuildings;
@@ -930,7 +1011,10 @@ export class Engine implements SimCtx {
     if (this.coverageDirty) this.recomputeCoverage();
     const cov = this.coverage!;
     // Garbage.
-    const g = monthlyGarbage(s, s.stats.garbageBacklog);
+    const conn = edgeConnections(s);
+    const tons = (type: 'importGarbage' | 'exportGarbage') => dealsOf(s, type)
+      .filter((d) => conn[s.policy.neighbors[d.neighbor].side].road).reduce((a, d) => a + d.amount, 0);
+    const g = monthlyGarbage(s, s.stats.garbageBacklog, tons('importGarbage'), tons('exportGarbage'));
     s.stats.garbageMade = g.made;
     s.stats.garbageCapacity = g.capacity;
     s.stats.garbageBacklog = g.backlog;
@@ -971,6 +1055,8 @@ export class Engine implements SimCtx {
     s.stats.avgPollution = pw > 0 ? Math.round(pol / pw) : 0;
     s.stats.avgLandValue = lvN > 0 ? Math.round(lvSum / lvN) : 0;
     updateDemand(this, c);
+    monthlyPolicy(this);
+    monthlyDeals(this, new Map([...this.powerDeals, ...this.waterDeals]));
     monthlyBudget(this, this.infraUpkeep());
     updateApproval(this, this.popYearAgo());
     this.plantWarnings();
@@ -991,9 +1077,11 @@ export class Engine implements SimCtx {
     if (s.history.length > 12 * 200) s.history.splice(0, s.history.length - 12 * 200);
     s.month = { income: 0, expenses: 0 };
     monthlyGoals(this);
+    if (s.phase === 'running') monthlyNews(this);
     monthlyTips(this, this.roadCount);
     const d = dateOf(s);
     if (d.month === 0) {
+      generateOffers(this);
       this.yearStarts.push(d.year);
       if (d.year % 10 === 0) this.message('news', `Happy new decade! ${s.meta.cityName} welcomes the ${d.year}s.`);
       for (const spec of Object.values(BALANCE.power.plants)) {
@@ -1057,6 +1145,15 @@ export class Engine implements SimCtx {
     lines.push(`Land value: ${s.landValue[ti]} / 255 · Pollution: ${s.pollution[ti]} / 255`);
     const cspec = b ? civicSpec(b) : undefined;
     if (b && cspec) return this.queryCivic(b, cspec, lines);
+    const bspec = b ? businessSpec(b) : undefined;
+    if (b && bspec) {
+      return {
+        title: bspec.name,
+        lines: [`Business deal: pays the city $${bspec.income.toLocaleString()} a month.`, `Downside: ${bspec.downside}`,
+          `Tearing it down breaks the contract (penalty $${(bspec.income * BALANCE.businessRules.penaltyMonths).toLocaleString()}).`, ...lines],
+        problems: [],
+      };
+    }
     if (b?.plant) {
       const spec = BALANCE.power.plants[b.plant];
       const age = plantAgeYears(s, b);
@@ -1345,6 +1442,8 @@ export class Engine implements SimCtx {
       keepPlaying: s.goal.keepPlaying,
       bankruptMonths: s.goal.bankruptMonths,
       lowApprovalMonths: s.goal.lowApprovalMonths,
+      policy: s.policy,
+      connections: edgeConnections(s),
     };
   }
 }

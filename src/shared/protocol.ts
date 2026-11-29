@@ -3,7 +3,8 @@
  */
 import type { Dept, PlantKind, RoadKind, SpeedName } from '../config/balance';
 import type {
-  Budget, Building, CityStats, Demand, GameMessage, GoalConfig, GoalHealth, Loan, LoseReason, MonthReport, MonthlyRecord, NewGameParams, Phase, ZoneKind,
+  Budget, Building, CityStats, Demand, GameMessage, GoalConfig, GoalHealth, Loan, LoseReason, MonthReport, MonthlyRecord, NewGameParams, Phase,
+  PolicyState, ZoneKind,
 } from './types';
 
 export type TerraformOp = 'raise' | 'lower' | 'level' | 'water';
@@ -30,7 +31,13 @@ export type Command =
   | { type: 'keepPlaying'; canLose: boolean }
   | { type: 'undo' }
   | { type: 'foundCity' }
-  | { type: 'setAutosave'; years: number };
+  | { type: 'setAutosave'; years: number }
+  | { type: 'ordinance'; id: string; on: boolean }
+  | { type: 'petition'; id: number; accept: boolean }
+  | { type: 'acceptDeal'; offerId: number }
+  | { type: 'cancelDeal'; dealId: number }
+  | { type: 'business'; accept: boolean }
+  | { type: 'placeBusiness'; kind: string; x: number; y: number };
 
 export interface CommandResult {
   ok: boolean;
@@ -126,6 +133,10 @@ export interface HudStats {
   /** Months of bankruptcy / low approval so far (for warnings in the UI). */
   bankruptMonths: number;
   lowApprovalMonths: number;
+  /** Ordinances, petitions, deals (Phase 4). */
+  policy: PolicyState;
+  /** What reaches each map edge (N, E, S, W): power, water pipes, roads. */
+  connections: { power: boolean; water: boolean; road: boolean }[];
 }
 
 export interface CitySummary {

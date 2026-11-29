@@ -101,6 +101,7 @@ it('a bot-run city grows for 15 years without breaking', () => {
   // Report for balance tuning.
   const st = s.stats;
   console.log(`soak: pop ${st.population} (peak ${maxPop}), funds ${Math.round(s.funds)}, approval ${s.approval}, unemployment ${Math.round(st.unemployment * 100)}%, loans ${s.loans.length}, power ${st.powerDemand}/${st.powerSupply}, water ${st.waterDemand}/${st.waterSupply} dry ${st.dry}, garbage ${st.garbageMade}/${st.garbageCapacity} backlog ${st.garbageBacklog}, crime ${st.crime}, pollution ${st.avgPollution}, lv ${st.avgLandValue}, edu ${st.education}, health ${st.health}, traffic ${st.traffic}, commute ${st.commute}, jobs ${st.comJobs}+${st.indJobs}, p95 tick ${p95.toFixed(2)}ms, zoned blocks ${zoned}, pumps ${pumps}, built ${JSON.stringify(built)}, phase ${s.phase}`);
+  console.log(`soak approval: ${JSON.stringify(s.policy.approvalWhy)} goodwill ${s.policy.goodwill} petitions ${s.policy.petitions.length}`);
   console.log(`soak demand: ${JSON.stringify(s.demand)} why ${JSON.stringify(e.demandWhy)}`);
   expect(Number.isFinite(s.funds)).toBe(true);
   expect(s.approval).toBeGreaterThanOrEqual(0);

@@ -287,6 +287,9 @@ export class Game {
       case 'civic':
         this.command({ type: 'civic', kind: tool.value.civic, x: p.x, y: p.y });
         break;
+      case 'business':
+        this.command({ type: 'placeBusiness', kind: tool.value.business, x: p.x, y: p.y }).then((ok) => { if (ok) setTool('pan'); });
+        break;
       case 'onramp':
         this.command({ type: 'onramp', x: p.x, y: p.y });
         break;
@@ -364,6 +367,7 @@ export class Game {
       case 'KeyU': this.setUnderground(!undergroundSig.value); break;
       case 'KeyM': this.showDataMap(dataMapSig.value ? null : 'landValue'); break;
       case 'KeyG': dialog.value = dialog.value === 'graphs' ? null : 'graphs'; break;
+      case 'KeyC': if (this.lastStats?.phase !== 'terraform') dialog.value = dialog.value === 'cityhall' ? null : 'cityhall'; break;
       case 'BracketLeft': tool.value = { ...tool.value, brush: Math.max(0, tool.value.brush - 1) }; this.previewDirty = true; break;
       case 'BracketRight': tool.value = { ...tool.value, brush: Math.min(5, tool.value.brush + 1) }; this.previewDirty = true; break;
       case 'Space': e.preventDefault(); this.togglePause(); break;
@@ -528,6 +532,14 @@ export class Game {
       }
       return;
     }
+    if (t.id === 'business') {
+      const spec = BALANCE.business[t.business];
+      if (!spec) return;
+      const plan = planBuilding(m, p.x, p.y, spec.size, 0);
+      for (const pt of plan.tiles) tile(pt.x, pt.y, pt.ok && plan.ok ? good : bad);
+      info(plan.ok ? `${spec.name}: free (the business builds it)${plan.cost ? `; site work $${plan.cost.toLocaleString()}` : ''}` : plan.reason ?? "Can't build here", !plan.ok);
+      return;
+    }
     if (t.id === 'onramp') {
       const plan = planOnRamp(m, p.x, p.y);
       tile(p.x, p.y, plan.ok ? good : bad);
@@ -565,7 +577,9 @@ export class Game {
       for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) tile(x, y, 0xff9040, 0.3);
       const under = this.world?.underground ?? false;
       const plan = planBulldoze(m, x0, y0, x1, y1, (id) => m.buildings.get(id)?.size ?? 1, under ? 'underground' : 'surface');
-      if (plan.ok) info(`Bulldoze${under ? ' pipes/tunnels' : ''} $${plan.cost.toLocaleString()}`);
+      const deals = plan.buildings.map((id) => BALANCE.business[m.buildings.get(id)?.kind ?? '']).filter(Boolean);
+      const penalty = deals.reduce((a, d) => a + d.income * BALANCE.businessRules.penaltyMonths, 0);
+      if (plan.ok) info(`Bulldoze${under ? ' pipes/tunnels' : ''} $${(plan.cost + penalty).toLocaleString()}${penalty ? ` (includes $${penalty.toLocaleString()} for breaking the ${deals.map((d) => d.name).join(', ')} contract)` : ''}`, penalty > 0);
       return;
     }
     const rect = d && d.kind !== 'pan' && d.kind !== 'brush' ? d : { x0: p.x, y0: p.y, x1: p.x, y1: p.y };

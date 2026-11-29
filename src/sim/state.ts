@@ -2,10 +2,11 @@
  * The complete, authoritative city state. Everything in here is saved.
  * Derived caches (power network, etc.) live elsewhere and are rebuilt on load.
  */
+import { generateNeighbors } from './names';
 import { BALANCE } from '../config/balance';
 import type {
   Budget, Building, CityMeta, CitySettings, CityStats, Demand, GameMessage, GoalState, Loan, MonthReport,
-  MonthlyRecord, NewGameParams, Phase,
+  MonthlyRecord, NewGameParams, Phase, PolicyState,
 } from '../shared/types';
 import { generateTerrain } from './terrain/generate';
 
@@ -65,12 +66,34 @@ export interface CityState {
   lastReport: MonthReport;
   /** Bitmask of getting-started tips already shown. */
   tipsShown: number;
+  /** Ordinances, petitions, deals and news bookkeeping (Phase 4). */
+  policy: PolicyState;
+}
+
+export function defaultPolicy(seed: number, cityName: string): PolicyState {
+  return {
+    ordinances: [],
+    petitions: [],
+    nextPetitionDay: BALANCE.time.daysPerMonth * 8,
+    nextPetitionId: 1,
+    goodwill: 0,
+    neighbors: generateNeighbors(seed, cityName),
+    deals: [],
+    dealOffers: [],
+    nextDealId: 1,
+    businessOffer: null,
+    businessPending: [],
+    businessDeclined: {},
+    approvalWhy: [],
+    news: { milestone: 0, flags: 0, cooldown: {} },
+  };
 }
 
 export function emptyReport(): MonthReport {
   return {
     resTax: 0, comTax: 0, indTax: 0, roads: 0, power: 0, loans: 0, construction: 0,
     police: 0, fire: 0, health: 0, education: 0, parks: 0, utilities: 0, transit: 0,
+    ordinances: 0, ordinanceIncome: 0, deals: 0, dealIncome: 0, businessIncome: 0,
   };
 }
 
@@ -151,6 +174,7 @@ export function createCityState(params: NewGameParams): CityState {
     report: emptyReport(),
     lastReport: emptyReport(),
     tipsShown: 0,
+    policy: defaultPolicy(params.terrain.seed, params.cityName),
   };
 }
 
@@ -169,10 +193,11 @@ export const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Au
 
 /** Monthly tax income in a report. */
 export function reportIncome(r: MonthReport): number {
-  return r.resTax + r.comTax + r.indTax;
+  return r.resTax + r.comTax + r.indTax + (r.ordinanceIncome ?? 0) + (r.dealIncome ?? 0) + (r.businessIncome ?? 0);
 }
 
 /** Monthly running costs in a report (everything except one-off construction). */
 export function reportUpkeep(r: MonthReport): number {
-  return r.roads + r.power + r.loans + r.police + r.fire + r.health + r.education + r.parks + r.utilities + r.transit;
+  return r.roads + r.power + r.loans + r.police + r.fire + r.health + r.education + r.parks + r.utilities + r.transit
+    + (r.ordinances ?? 0) + (r.deals ?? 0);
 }

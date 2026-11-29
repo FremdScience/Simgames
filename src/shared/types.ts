@@ -1,4 +1,4 @@
-import type { Dept, Difficulty, PlantKind } from '../config/balance';
+import type { CivicCategory, DealType, Dept, Difficulty, PlantKind } from '../config/balance';
 
 export type Rotation = 0 | 1 | 2 | 3;
 export type Phase = 'terraform' | 'running' | 'won' | 'lost';
@@ -117,6 +117,12 @@ export interface MonthReport {
   parks: number;
   utilities: number;
   transit: number;
+  /** Phase 4: ordinance costs and income, neighbor deals, business deals. */
+  ordinances: number;
+  ordinanceIncome: number;
+  deals: number;
+  dealIncome: number;
+  businessIncome: number;
 }
 
 export interface Demand {
@@ -247,4 +253,75 @@ export interface GameMessage {
   kind: 'info' | 'warning' | 'success' | 'news';
   text: string;
   day: number;
+}
+
+// ------------------------------------------------------------- Phase 4
+
+export interface Neighbor {
+  name: string;
+  /** Map edge as a world direction: 0 north (y=0), 1 east, 2 south, 3 west. */
+  side: number;
+  /** 0..100: affects prices; drops when you break deals. */
+  mood: number;
+}
+
+export interface DealOffer {
+  id: number;
+  neighbor: number;
+  type: DealType;
+  /** MW of power, units of water, or tons of garbage per month. */
+  amount: number;
+  /** Payment per month (to the city for sales and imports; from the city for purchases and exports). */
+  price: number;
+  months: number;
+  expiresDay: number;
+}
+
+export interface Deal extends DealOffer {
+  signedDay: number;
+  monthsLeft: number;
+  /** Consecutive months the city failed to deliver (or wasn't connected). */
+  missed: number;
+  /** Whether last month's delivery happened. */
+  delivered: boolean;
+}
+
+export type PetitionAsk =
+  | { type: 'tax'; zone: ZoneKind; max: number }
+  | { type: 'ordinance'; id: string; enact: boolean }
+  | { type: 'build'; category: CivicCategory; label: string; baseline: number }
+  | { type: 'funding'; dept: Dept; min: number };
+
+export interface Petition {
+  id: number;
+  from: string;
+  /** Who is asking: "Residents of the east side", "The Chamber of Commerce"... */
+  group: string;
+  text: string;
+  ask: PetitionAsk;
+  day: number;
+  status: 'open' | 'promised';
+  /** Answer by this day (open) or keep the promise by this day (promised). */
+  deadlineDay: number;
+}
+
+export interface PolicyState {
+  ordinances: string[];
+  petitions: Petition[];
+  nextPetitionDay: number;
+  nextPetitionId: number;
+  /** Approval points from answered petitions; fades over time. */
+  goodwill: number;
+  neighbors: Neighbor[];
+  deals: Deal[];
+  dealOffers: DealOffer[];
+  nextDealId: number;
+  businessOffer: { kind: string; expiresDay: number } | null;
+  /** Business deals accepted but not yet placed on the map. */
+  businessPending: string[];
+  /** Day each business was last declined. */
+  businessDeclined: Record<string, number>;
+  /** The biggest reasons behind approval, e.g. "+ Low taxes", "− Traffic". */
+  approvalWhy: string[];
+  news: { milestone: number; flags: number; cooldown: Record<string, number> };
 }

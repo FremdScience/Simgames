@@ -21,6 +21,11 @@ it.runIf(process.env.GEN_FIXTURES === '1')('generate fixture for current save ve
   e.apply({ type: 'underground', layer: 'pipes', x0: 10, y0: 35, x1: 22, y1: 35 });
   e.apply({ type: 'rail', x0: 30, y0: 20, x1: 30, y1: 40 });
   e.apply({ type: 'civic', kind: 'police', x: 24, y: 31 });
+  // Phase 4 state (v4+): an ordinance and a neighbor deal.
+  e.apply({ type: 'ordinance', id: 'volunteer-fire', on: true });
+  e.state.policy.dealOffers = [{ id: 1, neighbor: 3, type: 'exportGarbage', amount: 200, price: 120, months: 120, expiresDay: 9999 }];
+  e.state.policy.nextDealId = 2;
+  e.apply({ type: 'acceptDeal', offerId: 1 });
   for (let i = 0; i < 400; i++) e.tick();
   const bytes = await encodeSaveFile(serializeState(e.syncState()));
   writeFileSync(new URL(`./fixtures/v${SAVE_VERSION}-small-city.simbuilder.b64`, import.meta.url), Buffer.from(bytes).toString('base64'));

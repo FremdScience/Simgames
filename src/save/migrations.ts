@@ -6,10 +6,11 @@
  *      loads every fixture, so old saves keep working forever).
  */
 
+import { defaultPolicy } from '../sim/state';
 import { BALANCE } from '../config/balance';
 import { decodeTA, encodeTA } from './codec';
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 export type Migration = (save: any) => any;
 
@@ -80,6 +81,20 @@ export const MIGRATIONS: Record<number, Migration> = {
       for (const k of ['police', 'fire', 'health', 'education', 'parks', 'utilities', 'transit']) r[k] = r[k] ?? 0;
     }
     s.goal.waterGraceMonths = s.phase === 'terraform' ? 0 : BALANCE.services.waterGraceMonths;
+    return save;
+  },
+  /**
+   * v3 (Phases 2-3) -> v4 (Phase 4): ordinances, petitions, neighbor and business deals, news.
+   * Neighbors are generated from the terrain seed, so every copy of a save gets the same towns.
+   */
+  3: (save) => {
+    const s = save.state;
+    s.policy = defaultPolicy(s.meta.terrain.seed, s.meta.cityName);
+    // Petitions start a few months after loading an old city, not immediately.
+    s.policy.nextPetitionDay = (s.day ?? 0) + 30 * 6;
+    for (const r of [s.report, s.lastReport]) {
+      for (const k of ['ordinances', 'ordinanceIncome', 'deals', 'dealIncome', 'businessIncome']) r[k] = r[k] ?? 0;
+    }
     return save;
   },
 };

@@ -1,6 +1,7 @@
 /** Pollution and land value maps, recomputed once a month. */
 import { BALANCE } from '../config/balance';
 import { isWaterTile, tileCorners } from '../shared/terrain';
+import { cityModifiers } from './policy';
 import type { CoverageMaps } from './services';
 import type { CityState } from './state';
 
@@ -35,11 +36,12 @@ export function updatePollution(state: CityState): void {
   const emit = new Float32Array(n * n);
   const P = BALANCE.pollution;
   // Educated cities attract cleaner, high-tech industry.
-  const clean = 1 - BALANCE.services.effects.educationCleaner * Math.min(1, state.stats.education / 100);
+  const mods = cityModifiers(state);
+  const clean = (1 - BALANCE.services.effects.educationCleaner * Math.min(1, state.stats.education / 100)) * Math.max(0.2, 1 + mods.indPollution);
   for (const b of state.buildings.values()) {
     let e = 0;
     if (b.plant) e = BALANCE.power.plants[b.plant].pollution;
-    else if (b.zone === 'civic') e = BALANCE.civic[b.kind]?.pollution ?? 0;
+    else if (b.zone === 'civic') e = BALANCE.civic[b.kind]?.pollution ?? BALANCE.business[b.kind]?.pollution ?? 0;
     else if (b.stage >= STAGES && !b.abandoned) {
       if (b.zone === 'ind') e = P.industry[b.density] * (0.3 + 0.7 * b.occupancy) * clean;
       else if (b.zone === 'com') e = P.commerce[b.density] * b.occupancy;
@@ -54,11 +56,13 @@ export function updatePollution(state: CityState): void {
   const r = P.spread;
   const spread = blur(blur(emit, n, r), n, r);
   const k = (2 * r + 1) * 0.9;
-  for (let i = 0; i < n * n; i++) state.pollution[i] = Math.min(255, Math.round(spread[i] * k));
+  const allK = Math.max(0.3, 1 + mods.pollution);
+  for (let i = 0; i < n * n; i++) state.pollution[i] = Math.min(255, Math.round(spread[i] * k * allK));
 }
 
 export function updateLandValue(state: CityState, cov: CoverageMaps | null = null): void {
   const E = BALANCE.services.effects;
+  const lvBonus = cityModifiers(state).landValue;
   const n = state.n;
   const L = BALANCE.landValue;
   const WL = state.waterLevel;
@@ -106,6 +110,7 @@ export function updateLandValue(state: CityState, cov: CoverageMaps | null = nul
       if (hasDowntown) v += L.downtownBonus * Math.max(0, 1 - Math.hypot(x - cx, y - cy) / reach);
       v -= state.pollution[ti] * L.pollutionWeight;
       v -= state.crime[ti] * E.landValueCrime;
+      v += lvBonus;
       if (cov) v += cov.parks[ti] - cov.nuisance[ti] * E.landValueNuisance;
       state.landValue[ti] = Math.max(1, Math.min(255, Math.round(v)));
     }

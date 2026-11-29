@@ -9,6 +9,7 @@
 import { BALANCE, type RoadKind } from '../config/balance';
 import { DIR_DX, DIR_DY } from '../shared/geom';
 import type { Building } from '../shared/types';
+import { cityModifiers } from './policy';
 import { civicSpec } from './services';
 import type { CityState } from './state';
 
@@ -59,6 +60,7 @@ export class Traffic {
   private stationOf = new Map<number, Partial<Record<Mode, string>>>();
   private commuteSum = 0;
   private commuteN = 0;
+  private loadK = 1;
   riders = 0;
 
   constructor(private state: CityState) {
@@ -98,6 +100,7 @@ export class Traffic {
     this.commuteSum = 0;
     this.commuteN = 0;
     this.riders = 0;
+    this.loadK = Math.max(0.3, 1 + cityModifiers(s).traffic);
     const jobs: Building[] = [];
     for (const b of s.buildings.values()) {
       if ((b.zone !== 'com' && b.zone !== 'ind') || b.abandoned || b.stage < STAGES) continue;
@@ -309,7 +312,7 @@ export class Traffic {
       this.push(access, 0);
       let visits = 0;
       const busShare = st?.bus ? TR.transitShare.bus : 0;
-      const load = 1 - busShare + busShare * TR.busLoad;
+      const load = (1 - busShare + busShare * TR.busLoad) * this.loadK;
       while (this.heapSize > 0 && left > 0.5 && visits++ < MAX_VISITS) {
         const u = this.pop();
         const du = this.dist[u];

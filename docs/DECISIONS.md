@@ -141,3 +141,33 @@ Where SC3000 was unclear, these choices aim for the most fun and readable game:
   ground: placing one on a slope levels the site automatically for an earthworks fee (shown in the placement tooltip;
   typically $15–$200). Ground beside roads and other buildings stays put; where that ground slopes steeply, the
   building stands on a stone foundation up to three levels deep. Zoned buildings still pick naturally flat spots.
+
+## Phase 4 (city management)
+
+- **Everything lives in City Hall.** Advisors, ordinances, petitions and deals share one tabbed window (`C`, the 🏛 button,
+  or click the approval rating) with a badge for anything waiting on you, so the top bar stays uncluttered.
+- **Ordinances** have a monthly cost or income per 1,000 residents (plus a few flat fees), unlock at population
+  thresholds, and feed a single set of city-wide modifiers (crime, fire risk, health, education, pollution, garbage,
+  water and power use, traffic, land value, demand, approval). All names and wording are original.
+- **Advisors give advice, they don't nag.** Their advice is computed from live city numbers whenever you open the tab,
+  each with a "show me" button (open a data map, find the problem building, jump to the budget, pick the right tool).
+  Urgent problems still reach the ticker through the simulation's own warnings.
+- **Petitions**: at most three at a time, every 4–9 months, chosen from the city's real problems. Agreeing to a tax,
+  funding or ordinance request applies it immediately (+6 goodwill); a "build something" request becomes a promise
+  with 12 months to deliver (+6 if kept, −10 if broken). Declining costs −2. Ignoring one costs nothing (you just miss
+  the bonus). Goodwill counts toward approval and fades about 12% a month.
+- **Neighbor deals connect at the map edge** like in the classics: power needs a power line (or a powered zone or
+  building) touching that edge, water needs a pipe there, and garbage needs a road there. You get three months to
+  connect after signing. Power and water sales only use spare capacity (the city is served first), so a short grid
+  means a missed delivery, not a blackout at home. Two misses in a row, or cancelling, costs 12 months' payment and
+  sours relations. Prices improve with relations.
+- **Business deals** arrive one at a time once the city is big enough. Accepting means you choose a site; the business
+  pays for the building (you only pay for clearing and leveling). They pay every month and bring real downsides
+  (crime, pollution, lower land value nearby, approval). Bulldozing one breaks the contract (12 months' payment).
+  Wealth-level taxes are left for the optional Phase 7 (wealth levels), as agreed.
+- **Approval explains itself.** The rating is the sum of named factors (taxes, unemployment, pollution, crime,
+  services, commutes, debt, growth, ordinances, deals, petitions...) and the biggest ones are shown on hover and in
+  City Hall. Big cities (3,000+, phased in up to 8,000) also expect police, fire, health and school coverage everywhere.
+  The "city is growing" bonus now scales smoothly with the growth rate instead of switching on and off.
+- **News**: at most one story a month: population milestones first, then "firsts" (first school, stadium, airport...),
+  then city conditions (each topic at most once a year), then original local-color filler.

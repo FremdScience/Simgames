@@ -28,10 +28,72 @@ export interface PlantSpec {
 }
 
 export type Dept = 'police' | 'fire' | 'health' | 'education' | 'parks' | 'utilities' | 'transit';
+
+/**
+ * City-wide effect modifiers from ordinances and business deals (Phase 4).
+ * Multipliers are deltas (-0.1 = 10% less); others add directly.
+ */
+export interface Modifiers {
+  crime: number;
+  fireRisk: number;
+  /** Added to the health score (0..1). */
+  health: number;
+  /** Added to the education target (points out of 100). */
+  education: number;
+  indPollution: number;
+  pollution: number;
+  garbage: number;
+  water: number;
+  power: number;
+  traffic: number;
+  /** Added land value (points out of 255). */
+  landValue: number;
+  demandRes: number;
+  demandCom: number;
+  demandInd: number;
+  /** Approval points. */
+  approval: number;
+}
+
+export type OrdinanceCategory = 'finance' | 'safety' | 'health' | 'education' | 'environment' | 'transport' | 'promotion';
+
+export interface OrdinanceSpec {
+  name: string;
+  category: OrdinanceCategory;
+  blurb: string;
+  /** Monthly cost: per 1,000 residents, plus a flat amount. */
+  costPer1000?: number;
+  costFlat?: number;
+  /** Monthly income per 1,000 residents (finance ordinances). */
+  incomePer1000?: number;
+  /** Becomes available at this population. */
+  minPop: number;
+  effects: Partial<Modifiers>;
+}
+
+export type DealType = 'sellPower' | 'buyPower' | 'sellWater' | 'buyWater' | 'importGarbage' | 'exportGarbage';
+
+export interface BusinessSpec {
+  name: string;
+  size: number;
+  /** Monthly payment to the city. */
+  income: number;
+  /** Offers start arriving at this population. */
+  minPop: number;
+  effects: Partial<Modifiers>;
+  /** Lowers land value around it (0..1 strength within the radius). */
+  nuisance?: number;
+  nuisanceRadius?: number;
+  pollution?: number;
+  /** Extra jail space (prison). */
+  jailCapacity?: number;
+  pitch: string;
+  downside: string;
+}
 export type CivicCategory =
   | 'police' | 'jail' | 'fire' | 'health' | 'school' | 'library' | 'museum' | 'park'
   | 'water' | 'waterTreatment' | 'landfill' | 'incinerator' | 'recycling'
-  | 'busStop' | 'railStation' | 'freightYard' | 'subwayStation' | 'seaport' | 'airport';
+  | 'busStop' | 'railStation' | 'freightYard' | 'subwayStation' | 'seaport' | 'airport' | 'business';
 
 export interface CivicSpec {
   name: string;
@@ -394,6 +456,85 @@ export const BALANCE = {
     /** Pollution added per unit of congestion on a road tile. */
     trafficPollution: 12,
   },
+  /** Ordinances (Phase 4): costs, income and city-wide effects. */
+  ordinances: {
+    'sales-tax': { name: 'Local Sales Tax', category: 'finance', incomePer1000: 20, minPop: 2_000, effects: { demandCom: -0.06, approval: -2 }, blurb: 'A small tax on every purchase. Shops grumble.' },
+    'gambling': { name: 'Legalized Gambling', category: 'finance', incomePer1000: 25, minPop: 5_000, effects: { crime: 0.12, demandCom: 0.03, approval: -1 }, blurb: 'Card rooms bring money, visitors and a bit more crime.' },
+    'parking-fines': { name: 'Parking Enforcement', category: 'finance', incomePer1000: 8, minPop: 1_500, effects: { traffic: -0.03, approval: -1 }, blurb: 'Meter maids patrol downtown. Fewer cars circle for spaces.' },
+    'utility-surcharge': { name: 'Utility Surcharge', category: 'finance', incomePer1000: 12, minPop: 3_000, effects: { demandRes: -0.03, approval: -2 }, blurb: 'An extra line on every utility bill.' },
+    'neighborhood-watch': { name: 'Neighborhood Watch', category: 'safety', costPer1000: 4, minPop: 1_000, effects: { crime: -0.08 }, blurb: 'Neighbors keep an eye out and call in trouble.' },
+    'youth-curfew': { name: 'Youth Curfew', category: 'safety', costPer1000: 2, minPop: 2_000, effects: { crime: -0.1, demandCom: -0.02, approval: -2 }, blurb: 'Teens home by 10 pm. Less crime, quieter nightlife.' },
+    'smoke-detectors': { name: 'Smoke Detector Program', category: 'safety', costPer1000: 3, minPop: 500, effects: { fireRisk: -0.15 }, blurb: 'Free detectors for every home.' },
+    'volunteer-fire': { name: 'Volunteer Fire Brigades', category: 'safety', costPer1000: 1.5, costFlat: 15, minPop: 0, effects: { fireRisk: -0.08 }, blurb: 'Trained volunteers back up the fire department.' },
+    'free-clinics': { name: 'Free Clinics', category: 'health', costPer1000: 8, minPop: 3_000, effects: { health: 0.08, approval: 2 }, blurb: 'Walk-in care for anyone who needs it.' },
+    'smoking-ban': { name: 'Smoking Ban', category: 'health', costPer1000: 1, minPop: 2_000, effects: { health: 0.05, demandCom: -0.03, approval: -1 }, blurb: 'No smoking in restaurants and offices.' },
+    'junior-sports': { name: 'Junior Sports Leagues', category: 'health', costPer1000: 3, minPop: 2_500, effects: { crime: -0.05, health: 0.03, approval: 1 }, blurb: 'Kids play ball instead of getting into trouble.' },
+    'reading-campaign': { name: 'Reading Campaign', category: 'education', costPer1000: 3, minPop: 1_000, effects: { education: 6 }, blurb: 'Posters, story hours and free library cards.' },
+    'tutoring': { name: 'After-School Tutoring', category: 'education', costPer1000: 6, minPop: 4_000, effects: { education: 8, crime: -0.03 }, blurb: 'Homework help in every neighborhood.' },
+    'recycling-program': { name: 'Curbside Recycling', category: 'environment', costPer1000: 5, minPop: 1_500, effects: { garbage: -0.15 }, blurb: 'Blue bins at every curb keep trash out of the dump.' },
+    'clean-air': { name: 'Clean Air Act', category: 'environment', costPer1000: 2, minPop: 4_000, effects: { indPollution: -0.25, demandInd: -0.08 }, blurb: 'Strict smokestack rules. Factories pollute less, and some go elsewhere.' },
+    'water-saving': { name: 'Water Conservation', category: 'environment', costPer1000: 2, minPop: 1_500, effects: { water: -0.12 }, blurb: 'Low-flow fixtures and lawn-watering days.' },
+    'power-saving': { name: 'Power Conservation', category: 'environment', costPer1000: 3, minPop: 2_500, effects: { power: -0.1 }, blurb: 'Rebates for efficient lights and appliances.' },
+    'leaf-burning-ban': { name: 'Leaf Burning Ban', category: 'environment', costPer1000: 0.5, minPop: 500, effects: { pollution: -0.05 }, blurb: 'Compost the leaves instead of burning them.' },
+    'nuclear-free': { name: 'Nuclear-Free Zone', category: 'environment', minPop: 3_000, effects: { approval: 2 }, blurb: 'No nuclear plants may be built in the city. Many residents approve.' },
+    'carpool': { name: 'Carpool Incentives', category: 'transport', costPer1000: 3, minPop: 4_000, effects: { traffic: -0.12 }, blurb: 'Share the ride, skip the jam.' },
+    'commuter-shuttles': { name: 'Commuter Shuttles', category: 'transport', costPer1000: 7, minPop: 8_000, effects: { traffic: -0.08, demandRes: 0.02 }, blurb: 'Free vans between neighborhoods and job centers.' },
+    'tourism': { name: 'Tourism Campaign', category: 'promotion', costPer1000: 10, costFlat: 30, minPop: 3_000, effects: { demandCom: 0.08 }, blurb: 'Ads in faraway cities bring shoppers and visitors.' },
+    'industry-promotion': { name: 'Industry Promotion', category: 'promotion', costPer1000: 10, costFlat: 30, minPop: 2_000, effects: { demandInd: 0.08 }, blurb: 'Trade-show booths that pitch the city to factories.' },
+    'beautification': { name: 'City Beautification', category: 'promotion', costPer1000: 6, minPop: 2_000, effects: { landValue: 6, approval: 2 }, blurb: 'Flower beds, benches and fresh paint.' },
+    'homeless-shelters': { name: 'Homeless Shelters', category: 'promotion', costPer1000: 5, minPop: 6_000, effects: { crime: -0.04, approval: 2 }, blurb: 'Beds and meals for people with nowhere to go.' },
+  } as Record<string, OrdinanceSpec>,
+
+  /** Neighbor deals (Phase 4). Prices are per month. */
+  deals: {
+    /** Price per unit of amount per month (power per MW, water per unit, garbage per ton). */
+    price: { sellPower: 0.25, buyPower: 0.35, sellWater: 0.04, buyWater: 0.06, importGarbage: 0.4, exportGarbage: 0.6 } as Record<DealType, number>,
+    termMonths: 120,
+    /** Breaking a deal (or failing to deliver twice in a row) costs this many months of its payment. */
+    penaltyMonths: 12,
+    /** Months after signing before missed deliveries count (time to connect). */
+    graceMonths: 3,
+    /** New offers each January. */
+    offersPerYear: 3,
+  },
+
+  /** Business deals (Phase 4): offers that pay well but bring problems. */
+  business: {
+    'casino': { name: 'Riverboat-Style Casino', size: 3, income: 180, minPop: 5_000, effects: { crime: 0.1, demandCom: 0.04, approval: -3 }, pitch: 'A resort group wants to open a casino and will pay the city every month.', downside: 'More crime citywide, and some voters disapprove.' },
+    'federal-prison': { name: 'State Prison', size: 4, income: 250, minPop: 8_000, effects: { approval: -4 }, nuisance: 0.9, nuisanceRadius: 10, jailCapacity: 2_000, pitch: 'The state needs a site for a big prison and offers a monthly fee.', downside: 'Land value drops around it and approval dips (but your jails get room to spare).' },
+    'toxic-dump': { name: 'Toxic Waste Facility', size: 4, income: 420, minPop: 3_000, effects: { health: -0.06, approval: -8 }, pollution: 180, nuisance: 1, nuisanceRadius: 12, pitch: 'A chemical company will pay handsomely to store its waste here.', downside: 'Heavy pollution, worse health and a big approval hit.' },
+    'missile-range': { name: 'Military Test Range', size: 4, income: 300, minPop: 6_000, effects: { approval: -3 }, nuisance: 0.8, nuisanceRadius: 12, pollution: 40, pitch: 'The military wants a test range and pays a steady lease.', downside: 'Noise lowers land value nearby; some protests.' },
+    'mega-mall': { name: 'Mega Mall', size: 4, income: 220, minPop: 15_000, effects: { demandCom: -0.12, approval: 1 }, pitch: 'A developer wants to build a giant mall and share its rent with the city.', downside: 'Shoppers flock to the mall instead of local stores (less commercial demand).' },
+  } as Record<string, BusinessSpec>,
+  businessRules: {
+    /** Monthly chance of an offer when one is possible. */
+    offerChance: 0.12,
+    /** Months an offer stays open. */
+    offerMonths: 6,
+    /** Years before a declined business asks again. */
+    declineCooldownYears: 5,
+    /** Bulldozing a business deal costs this many months of its payment. */
+    penaltyMonths: 12,
+  },
+
+  /** Petitions (Phase 4). */
+  petitions: {
+    /** Months between petitions (random within the range). */
+    minGapMonths: 4,
+    maxGapMonths: 9,
+    maxOpen: 3,
+    /** Months to answer before a petition lapses (counts as declined). */
+    answerMonths: 6,
+    /** Months to keep a promise to build something. */
+    promiseMonths: 12,
+    /** Goodwill (approval points) from answers; goodwill fades by this share each month. */
+    kept: 6,
+    declined: -2,
+    lapsed: 0,
+    broken: -10,
+    fade: 0.12,
+  },
+
   maintenance: {
     /** Yearly upkeep per road tile, charged monthly. */
     roadPerTilePerYear: 1.2,
