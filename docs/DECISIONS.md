@@ -137,3 +137,7 @@ Where SC3000 was unclear, these choices aim for the most fun and readable game:
   range so differences are easy to see.
 - **Department budgets.** Each department has a funding slider (0–120%). Less funding shrinks coverage radius and
   strength; above 100% gives a small boost.
+- **Placed buildings level their own site.** Service, park, utility, transit and power buildings no longer need flat
+  ground: placing one on a slope levels the site automatically for an earthworks fee (shown in the placement tooltip;
+  typically $15–$200). Ground beside roads and other buildings stays put; where that ground slopes steeply, the
+  building stands on a stone foundation up to three levels deep. Zoned buildings still pick naturally flat spots.

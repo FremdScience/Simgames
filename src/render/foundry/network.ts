@@ -192,18 +192,22 @@ const CONCRETE_DARK = solid([140, 136, 130], 0.06);
 const STEEL = solid([120, 126, 134], 0.05);
 
 /** Asphalt deck top (meters frame) with lane dashes along x or y. */
+const DECK_ASPHALT: RGB = [100, 102, 106]; // a touch lighter than ground roads: deck tops catch less light
+
 function deckTop(alongX: boolean, lanes: number): Material {
   return (ctx, out) => {
     const r = hash2(ctx.px, ctx.py, 17) * H;
     const along = alongX ? ctx.s : ctx.t;
     const across = alongX ? ctx.t : ctx.s;
-    let col: RGB = ASPHALT;
+    let col: RGB = DECK_ASPHALT;
     for (let i = 1; i < lanes; i++) {
       const y = 2 + (12 / lanes) * i;
-      if (Math.abs(across - y) < 0.18 && (along / 3) % 1 < 0.5) col = i === lanes / 2 ? LINE_Y : LINE_W;
+      const center = i === lanes / 2;
+      // At low zoom only the center line survives; thin dashes just turn into noise.
+      if ((center || ctx.res >= 1.5) && Math.abs(across - y) < 0.2 && (center || (along / 3) % 1 < 0.5)) col = center ? LINE_Y : LINE_W;
     }
-    if (Math.abs(across - 2.3) < 0.15 || Math.abs(across - 13.7) < 0.15) col = LINE_W;
-    set(out, col, 1 + (r - 0.5) * 0.1);
+    if (ctx.res >= 1.5 && (Math.abs(across - 2.3) < 0.15 || Math.abs(across - 13.7) < 0.15)) col = LINE_W;
+    set(out, col, 1 + (r - 0.5) * 0.05);
   };
 }
 

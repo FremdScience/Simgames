@@ -299,6 +299,66 @@ export interface BuildingPlan {
   facing: Rotation;
   clearTrees: number[];
   tiles: PlanTile[];
+  /** Corner height changes that level the site (corner index -> new height). */
+  heights: Map<number, number>;
+  /** Part of the cost that pays for leveling. */
+  levelCost: number;
+}
+
+/** Most height steps automatic site leveling may move for a building of this size. */
+export function maxLevelSteps(size: number): number {
+  return 12 + 10 * size * size;
+}
+
+/** Deepest foundation (in height steps) a placed building may stand on. */
+export const MAX_FOUNDATION_STEPS = 3;
+
+/**
+ * Level a building site so its corners lie within a narrow band (foundations cover the rest).
+ * The band is one step where possible; it widens (deeper foundations) only when corners pinned by
+ * roads, lines or other buildings span more than that. The sea floor is never touched.
+ * Returns the cheapest workable leveling, or null if none fits within the earthworks limit.
+ */
+function levelSite(m: MapLayers, x: number, y: number, size: number): { heights: Map<number, number>; steps: number } | null {
+  const n = m.n;
+  const W = n + 1;
+  const lockedTile = (ti: number) => tileHasStructure(m, ti);
+  const isLocked = (ci: number) => cornerLockedBy(m, ci, lockedTile) || m.heights[ci] < m.waterLevel;
+  const corners: number[] = [];
+  for (let cy = y; cy <= y + size; cy++) for (let cx = x; cx <= x + size; cx++) corners.push(cy * W + cx);
+  let lo = 255, hi = 0, lockLo = 255, lockHi = -1;
+  for (const c of corners) {
+    const h = m.heights[c];
+    lo = Math.min(lo, h); hi = Math.max(hi, h);
+    if (isLocked(c)) { lockLo = Math.min(lockLo, h); lockHi = Math.max(lockHi, h); }
+  }
+  const hasLock = lockHi >= 0;
+  const cap = maxLevelSteps(size);
+  // Squeeze every corner into the band [t, t+k]; locked corners must already be inside it.
+  for (let k = Math.max(1, hasLock ? lockHi - lockLo : 0); k <= MAX_FOUNDATION_STEPS; k++) {
+    const tMin = Math.max(m.waterLevel, hasLock ? lockHi - k : lo - k);
+    const tMax = Math.min(hasLock ? lockLo : hi, BALANCE.map.maxHeight - k);
+    const options: { t: number; est: number }[] = [];
+    for (let t = tMin; t <= tMax; t++) {
+      let est = 0;
+      for (const c of corners) { const h = m.heights[c]; est += h < t ? t - h : h > t + k ? h - t - k : 0; }
+      options.push({ t, est });
+    }
+    options.sort((a, b) => a.est - b.est);
+    for (const { t, est } of options) {
+      if (est > cap) break;
+      const hv = new HeightOverlay(m.heights);
+      const targets = new Map<number, number>();
+      for (const c of corners) {
+        const h = m.heights[c];
+        if (h < t) targets.set(c, t);
+        else if (h > t + k) targets.set(c, t + k);
+      }
+      const r = propagateTargets(n, BALANCE.map.maxHeight, hv, targets, isLocked);
+      if (r.ok && r.totalDelta <= cap) return { heights: hv.changes, steps: r.totalDelta };
+    }
+  }
+  return null;
 }
 
 /** Check whether a size x size building fits with its top-left tile at (x,y). */
@@ -326,10 +386,29 @@ export function planBuilding(m: MapLayers, x: number, y: number, size: number, c
       if (!tileOk) ok = false;
     }
   }
-  if (ok && hi - lo > 1) { ok = false; reason = 'The ground is too uneven here.'; tiles.forEach((t) => (t.ok = false)); }
+  let heights = new Map<number, number>();
+  let levelCost = 0;
+  if (ok && hi - lo > 1) {
+    // Sloped site: level it automatically, like a real builder would (for a fee).
+    const lv = levelSite(m, x, y, size);
+    if (lv) {
+      heights = lv.heights;
+      levelCost = lv.steps * BALANCE.costs.terraformPerStep;
+      hi = 0;
+      const W = n + 1;
+      for (let cy = y; cy <= y + size; cy++) for (let cx = x; cx <= x + size; cx++) {
+        const ci = cy * W + cx;
+        hi = Math.max(hi, heights.get(ci) ?? m.heights[ci]);
+      }
+    } else {
+      ok = false;
+      reason = 'Too steep to level here (roads and buildings beside it hold the ground in place). Try a flatter spot.';
+      tiles.forEach((t) => (t.ok = false));
+    }
+  }
   const facing = chooseFacing(m, x, y, size);
-  const cost = size * size * costPerTile + clearTrees.length * BALANCE.costs.bulldoze.tree;
-  return { ok, reason, cost, baseHeight: hi, facing, clearTrees, tiles };
+  const cost = size * size * costPerTile + clearTrees.length * BALANCE.costs.bulldoze.tree + levelCost;
+  return { ok, reason, cost, baseHeight: hi, facing, clearTrees, tiles, heights, levelCost };
 }
 
 /** Face the building toward an adjacent road if there is one (prefers +y, then +x, -y, -x). */
@@ -431,7 +510,7 @@ export function planPowerLine(m: MapLayers, x0: number, y0: number, x1: number, 
 export function planPlant(m: MapLayers, kind: PlantKind, x: number, y: number, year: number, sandbox: boolean): BuildingPlan {
   const spec = BALANCE.power.plants[kind];
   const plan = planBuilding(m, x, y, spec.size, 0);
-  plan.cost = spec.cost + plan.clearTrees.length * BALANCE.costs.bulldoze.tree;
+  plan.cost = spec.cost + plan.clearTrees.length * BALANCE.costs.bulldoze.tree + plan.levelCost;
   if (!sandbox && year < spec.unlockYear) {
     plan.ok = false;
     plan.reason = `${spec.name} technology arrives in ${spec.unlockYear}.`;
@@ -567,7 +646,7 @@ export function planCivic(m: MapLayers, kind: string, x: number, y: number, year
   const spec = BALANCE.civic[kind];
   const plan = planBuilding(m, x, y, spec?.size ?? 1, 0);
   if (!spec) { plan.ok = false; plan.reason = 'Unknown building.'; return plan; }
-  plan.cost = spec.cost + plan.clearTrees.length * BALANCE.costs.bulldoze.tree;
+  plan.cost = spec.cost + plan.clearTrees.length * BALANCE.costs.bulldoze.tree + plan.levelCost;
   if (!sandbox && spec.unlockYear && year < spec.unlockYear) {
     plan.ok = false;
     plan.reason = `Available in ${spec.unlockYear}.`;

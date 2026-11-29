@@ -244,11 +244,13 @@ export function renderRoadTile(mask: number, bits: number, res: number): SpriteI
  * (T,R,B,L) sit one level below the building base. Reference point is the top
  * corner at the BASE height.
  */
-export function renderFoundation(lowBits: number, res: number): SpriteImage {
-  const buf = newGroundBuffer(res);
-  // Place base at z = STEP_Z so lowered corners sit at 0.
-  const base = STEP_Z;
-  const zc = [0, 1, 2, 3].map((i) => ((lowBits >> i) & 1 ? 0 : base));
+export function renderFoundation(depths: number[], res: number): SpriteImage {
+  // depths: how many height steps each corner (T,R,B,L) sits below the building base.
+  const maxD = Math.max(1, ...depths);
+  const buf = newGroundBuffer(res, (maxD - 1) * STEP_H);
+  // Place base at z = maxD steps so the lowest corner sits at 0.
+  const base = maxD * STEP_Z;
+  const zc = depths.map((d) => base - d * STEP_Z);
   const C: [number, number][] = [[0, 0], [1, 0], [1, 1], [0, 1]];
   const mat: Material = (ctx, out) => {
     const r = hash2(ctx.px, ctx.py, 3) * H;

@@ -164,6 +164,21 @@ describe('services', () => {
     expect(e.apply({ type: 'civic', kind: 'rail-station', x: 30, y: 48 }).ok).toBe(true);
   });
 
+  it('service buildings level hillsides, and undo puts the hill back', () => {
+    const e = Engine.newGame(params({ size: 64, terrain: { mode: 'flat', seed: 1, hills: 0, water: 0, trees: 0 }, startYear: 1950 }));
+    for (let i = 0; i < 4; i++) e.apply({ type: 'terraform', op: 'raise', cx: 34, cy: 34, radius: 3 });
+    e.apply({ type: 'foundCity' });
+    const before = e.state.heights.slice();
+    const f = e.state.funds;
+    const r = e.apply({ type: 'civic', kind: 'high-school', x: 30, y: 31 });
+    expect(r.ok).toBe(true);
+    expect(f - e.state.funds).toBeGreaterThan(BALANCE.civic['high-school'].cost); // includes leveling
+    expect(Buffer.from(e.state.heights).equals(Buffer.from(before))).toBe(false);
+    expect(e.apply({ type: 'undo' }).ok).toBe(true);
+    expect(Buffer.from(e.state.heights).equals(Buffer.from(before))).toBe(true);
+    expect(e.state.funds).toBe(f);
+  });
+
   it('civic buildings can be undone, queried and shown on data maps', () => {
     const e = base();
     const f = e.state.funds;

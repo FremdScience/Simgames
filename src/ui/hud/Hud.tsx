@@ -1,3 +1,4 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { PlantKind, RoadKind, SpeedName } from '../../config/balance';
 import { BALANCE } from '../../config/balance';
 import { active, describeKind, setTool } from '../../game/game';
@@ -5,7 +6,8 @@ import { MONTH_NAMES } from '../../sim/state';
 import type { ZoneKind } from '../../shared/types';
 import { Icons } from '../icons';
 import {
-  cursorInfo, dataMapSig, dialog, flyout, fps, messages, queryInfo, settings, stats, tool, type ToolId, undergroundSig, zoomLevel,
+  cursorInfo, dataMapSig, dialog, flyout, fps, messages, queryInfo, settings, stats, tool, type ToolId, type UiMessage,
+  undergroundSig, zoomLevel,
 } from '../state';
 import { DATA_MAPS } from '../../render/overlays';
 
@@ -53,6 +55,12 @@ function TopBar() {
         <span class={`v ${ap < 25 ? 'neg' : ''}`} style={{ color: ap >= 60 ? 'var(--good)' : undefined }}>{ap}%</span>
       </div>
       <Rci />
+      {s.phase !== 'terraform' && s.city.unpowered > 0 && (
+        <button class="btn small problem-chip" title={`${s.city.unpowered} building(s) without power. Click to find the next one.`} onClick={() => active?.findProblem('power')}>⚡ {s.city.unpowered}</button>
+      )}
+      {s.phase !== 'terraform' && s.city.dry > 0 && (
+        <button class="btn small problem-chip water" title={`${s.city.dry} building(s) without water. Click to find the next one.`} onClick={() => active?.findProblem('water')}>💧 {s.city.dry}</button>
+      )}
       <div class="spacer" />
       <button class="btn small" title="Budget, taxes and loans" disabled={s.phase === 'terraform'} onClick={() => (dialog.value = 'budget')}>$ Budget</button>
       <div class="seg speed">
@@ -103,7 +111,9 @@ function GoalPanel() {
   else label = 'Build the landmark';
   const left = g.deadlineYear ? g.deadlineYear - s.year : null;
   const pct = h ? Math.round(h.progress * 100) : 0;
-  const check = (ok: boolean, text: string) => <div class={`check ${ok ? 'ok' : ''}`}>{ok ? '✔' : '✘'} {text}</div>;
+  const check = (ok: boolean, text: string, find?: 'power' | 'water') => (
+    <div class={`check ${ok ? 'ok' : ''}`}>{ok ? '✔' : '✘'} {text}{!ok && find && <a class="find" onClick={() => active?.findProblem(find)}>Find</a>}</div>
+  );
   return (
     <div class="panel goal-panel">
       <div class="goal-title">Goal{left !== null ? ` · ${left} year${left === 1 ? '' : 's'} left` : ''}</div>
@@ -113,8 +123,8 @@ function GoalPanel() {
         <div class="checks">
           {g.type !== 'approval' && check(h.target, g.type === 'treasury' ? `Target reached (${pct}%) with ${BALANCE.goals.treasuryMinPopulation.toLocaleString()}+ residents` : `Target reached (${pct}%)`)}
           {check(h.income, 'Income covers running costs')}
-          {check(h.power, 'No blackouts')}
-          {check(h.water, 'Water for medium and dense buildings')}
+          {check(h.power, 'No blackouts', s.city.unpowered > 0 ? 'power' : undefined)}
+          {check(h.water, 'Water for medium and dense buildings', s.city.dry > 0 ? 'water' : undefined)}
           {check(h.approval, g.type === 'approval' ? `Approval ≥ ${g.target}%` : `Approval ≥ ${BALANCE.goals.minApproval}%`)}
           <div class="streak">Healthy months: {h.streak} / {h.needed}</div>
         </div>
@@ -461,12 +471,79 @@ function TerraformBanner() {
   );
 }
 
+/** Base scroll speed of the news ticker (pixels per second); it speeds up when messages queue. */
+const TICKER_SPEED = 110;
+/** If more than this many messages are waiting, the oldest are skipped (they stay in the log). */
+const TICKER_MAX_QUEUE = 5;
+
+function messageDate(m: UiMessage, startYear: number): string {
+  const month = Math.floor(m.day / 30) % 12;
+  return `${MONTH_NAMES[month].slice(0, 3)} ${startYear + Math.floor(m.day / 360)}`;
+}
+
+/**
+ * News ticker: each message scrolls across once and then leaves. Hover pauses it;
+ * click it to open the message log with everything that was said recently.
+ */
 function Ticker() {
-  const m = messages.value.slice(-4).reverse();
+  const all = messages.value;
+  const s = stats.value;
+  const [current, setCurrent] = useState<UiMessage | null>(null);
+  const [logOpen, setLogOpen] = useState(false);
+  const shownId = useRef(0);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLSpanElement>(null);
+  const anim = useRef<Animation | null>(null);
+
+  // Start the next waiting message when the ticker is free.
+  useEffect(() => {
+    if (current) return;
+    let queue = all.filter((m) => m.id > shownId.current);
+    if (!queue.length) return;
+    if (queue.length > TICKER_MAX_QUEUE) queue = queue.slice(-TICKER_MAX_QUEUE);
+    shownId.current = queue[0].id;
+    setCurrent(queue[0]);
+  }, [all, current]);
+
+  // Scroll it from the right edge until it has fully left on the left.
+  useLayoutEffect(() => {
+    const box = boxRef.current, text = textRef.current;
+    if (!current || !box || !text) return;
+    const W = box.clientWidth, w = text.scrollWidth;
+    const waiting = messages.value.filter((m) => m.id > shownId.current).length;
+    const speed = TICKER_SPEED * (1 + Math.min(waiting, TICKER_MAX_QUEUE) * 0.45);
+    const a = text.animate(
+      [{ transform: `translateX(${W}px)` }, { transform: `translateX(${-w - 10}px)` }],
+      { duration: ((W + w + 10) / speed) * 1000, easing: 'linear' },
+    );
+    anim.current = a;
+    a.onfinish = () => setCurrent(null);
+    return () => a.cancel();
+  }, [current]);
+
+  const startYear = s?.startYear ?? 0;
+  const recent = all.slice().reverse();
   return (
-    <div class="panel ticker">
-      {m.length === 0 ? <span class="muted">Welcome to SimBuilder.</span> : m.map((x) => <span class={`item ${x.kind}`}>{x.text}</span>)}
-    </div>
+    <>
+      {logOpen && (
+        <div class="panel message-log">
+          <div class="title-row"><b>Messages</b><button class="btn small" onClick={() => setLogOpen(false)}>✕</button></div>
+          {recent.length === 0 && <div class="muted">No messages yet.</div>}
+          {recent.map((m) => (
+            <div class={`log-item ${m.kind}`}>
+              <span class="muted">{s?.phase === 'terraform' ? '' : messageDate(m, startYear)}</span>
+              <span>{m.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <div class="panel ticker" ref={boxRef} title="Click for the message log" onClick={() => setLogOpen(!logOpen)}
+        onMouseEnter={() => anim.current?.pause()} onMouseLeave={() => { if (anim.current?.playState === 'paused') anim.current.play(); }}>
+        {current
+          ? <span class={`scroll item ${current.kind}`} ref={textRef} key={current.id}>{current.text}</span>
+          : <span class="muted idle">{s && s.phase !== 'terraform' ? `${s.cityName} · ${MONTH_NAMES[s.month]} ${s.year}` : 'Welcome to SimBuilder.'} · click for messages ({all.length})</span>}
+      </div>
+    </>
   );
 }
 

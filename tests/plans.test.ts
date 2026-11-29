@@ -77,12 +77,33 @@ describe('planBuilding', () => {
     expect(p.facing).toBe(2);
     expect(p.cost).toBe(200);
   });
-  it('rejects uneven ground', () => {
-    const m = flatMap();
+  it('levels sloped ground automatically, for a fee', () => {
+    const m = flatMap(24);
     const W = m.n + 1;
-    m.heights[3 * W + 3] = 11;
-    m.heights[4 * W + 4] = 12;
-    m.heights[3 * W + 4] = 11;
-    expect(planBuilding(m, 2, 2, 3, 50).ok).toBe(false);
+    // A hillside rising one level per tile across the site.
+    for (let cy = 0; cy <= m.n; cy++) for (let cx = 0; cx <= m.n; cx++) m.heights[cy * W + cx] = 10 + Math.min(6, cx);
+    const p = planBuilding(m, 2, 4, 3, 50);
+    expect(p.ok).toBe(true);
+    expect(p.heights.size).toBeGreaterThan(0);
+    expect(p.levelCost).toBeGreaterThan(0);
+    expect(p.cost).toBe(9 * 50 + p.levelCost);
+    const h = m.heights.slice();
+    for (const [ci, v] of p.heights) h[ci] = v;
+    expect(checkSlopeInvariant(m.n, h)).toBe(true);
+    let lo = 255, hi = 0;
+    for (let cy = 4; cy <= 7; cy++) for (let cx = 2; cx <= 5; cx++) { lo = Math.min(lo, h[cy * W + cx]); hi = Math.max(hi, h[cy * W + cx]); }
+    expect(hi - lo).toBeLessThanOrEqual(1);
+    expect(p.baseHeight).toBe(hi);
+  });
+
+  it('keeps ground beside roads in place, using a deeper foundation if it must', () => {
+    const m = flatMap(24);
+    const W = m.n + 1;
+    for (let cy = 0; cy <= m.n; cy++) for (let cx = 0; cx <= m.n; cx++) m.heights[cy * W + cx] = 10 + Math.min(6, cx);
+    // A road runs up the hill right along the site's north edge.
+    for (let x = 0; x < m.n; x++) m.transport[3 * m.n + x] = 1;
+    const p = planBuilding(m, 2, 4, 3, 50);
+    expect(p.ok).toBe(true);
+    for (let cx = 0; cx <= m.n; cx++) expect(p.heights.has(4 * W + cx)).toBe(false); // road-edge corners untouched
   });
 });

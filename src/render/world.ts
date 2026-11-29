@@ -384,14 +384,14 @@ export class WorldRenderer {
     for (let du = 0; du < s; du++) {
       for (let dv = 0; dv < s; dv++) {
         const u = u0 + du, v = v0 + dv;
-        let low = 0;
+        const depth: number[] = [];
         for (let c = 0; c < 4; c++) {
           const [cu, cv] = [[u, v], [u + 1, v], [u + 1, v + 1], [u, v + 1]][c];
           const [cx, cy] = viewToCorner(cu, cv, r, n);
-          if (m.heights[cornerIndex(n, cx, cy)] < b.baseHeight) low |= 1 << c;
+          depth.push(Math.max(0, Math.min(3, b.baseHeight - m.heights[cornerIndex(n, cx, cy)])));
         }
-        if (!low) continue;
-        const fk = `f|${low}`;
+        if (!depth.some((d) => d > 0)) continue;
+        const fk = `f|${depth.join('')}`;
         const fe = this.fetch(this.waitingB, fk, res, b.id);
         if (!fe) continue;
         const sp = new Sprite(fe.texture);

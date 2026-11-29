@@ -3,13 +3,15 @@
  * input handling, tools and saving. The Preact UI talks to the active Game.
  */
 import { Application, Graphics } from 'pixi.js';
-import { BALANCE, type SpeedName } from '../config/balance';
+import { BALANCE, type RoadKind, type SpeedName } from '../config/balance';
+import { civicNeedsPower } from '../sim/services';
+import type { Building } from '../shared/types';
 import type { Command, DataMapKind, HudStats, WorldInit } from '../shared/protocol';
 import { cornerToView, isoX, isoY, tileToView } from '../shared/geom';
 import {
   planBuilding, planBulldoze, planCivic, planDezone, planOnRamp, planPlant, planPowerLine, planRail, planRoad, planUnderground, planZone,
 } from '../shared/plans';
-import { cornerIndex, tileCorners } from '../shared/terrain';
+import { cornerIndex, isWaterTile, tileCorners } from '../shared/terrain';
 import type { NewGameParams, Rotation } from '../shared/types';
 import { Camera } from '../render/camera';
 import { CityView } from '../render/cityView';
@@ -22,7 +24,7 @@ import { encodeSaveFile, saveFileName } from '../save/format';
 import type { SaveFile } from '../save/serialize';
 import { nextAutosaveSlot, writeSlot } from '../save/slots';
 import {
-  cursorInfo, dataMapSig, dialog, endScreen, flyout, fps, loadingText, messages, queryInfo, rotationSig, screen, settings, stats, toast, tool,
+  cursorInfo, dataMapSig, dialog, endScreen, pushMessages, flyout, fps, loadingText, messages, queryInfo, rotationSig, screen, settings, stats, toast, tool,
   undergroundSig, zoomLevel,
 } from '../ui/state';
 import { qualityRes } from './settings';
@@ -36,6 +38,22 @@ type Drag =
   | { kind: 'brush'; stroke: number; level: number; last: number };
 
 const BRUSH_REPEAT_MS = 130;
+const STAGES = BALANCE.zones.constructionStages;
+
+/** Finished buildings that should have power but don't. */
+function lacksPower(b: Building): boolean {
+  if (b.powered || b.plant || b.abandoned || b.stage < STAGES) return false;
+  if (b.zone === 'civic') {
+    const spec = BALANCE.civic[b.kind];
+    return !!spec && civicNeedsPower(spec);
+  }
+  return true;
+}
+
+/** Finished medium/dense buildings without water. */
+function lacksWater(b: Building): boolean {
+  return b.water === false && b.density >= 2 && b.zone !== 'civic' && !b.abandoned && b.stage >= STAGES;
+}
 
 export class Game {
   app = new Application();
@@ -74,8 +92,9 @@ export class Game {
       },
       stats: (s) => { this.lastStats = s; stats.value = s; },
       messages: (m) => {
-        messages.value = [...messages.value, ...m].slice(-50);
-        for (const msg of m) toast(msg.text, msg.kind === 'warning' ? 'warning' : msg.kind === 'success' ? 'success' : 'info', 5000);
+        pushMessages(m);
+        // Tips and news scroll by in the ticker; only warnings and good news also pop up.
+        for (const msg of m) if (msg.kind === 'warning' || msg.kind === 'success') toast(msg.text, msg.kind, 5000);
       },
       yearStart: (year) => this.onYearStart(year),
       event: (e) => {
@@ -180,6 +199,7 @@ export class Game {
       this.drag.last = this.elapsed;
       this.applyBrush(this.drag);
     }
+    if (this.highlight) this.previewDirty = true; // animate the problem highlight
     if (this.previewDirty) {
       this.previewDirty = false;
       this.updateHover();
@@ -336,7 +356,7 @@ export class Game {
       case 'Minus': case 'NumpadSubtract': this.camera.zoomStep(-1); break;
       case 'Escape': setTool('pan'); break;
       case 'KeyB': setTool('bulldoze'); break;
-      case 'KeyR': setTool('road'); break;
+      case 'KeyR': this.cycleRoad(); break;
       case 'KeyI': setTool('query'); break;
       case 'KeyT': setTool('treesAdd'); break;
       case 'KeyZ': setTool('zone'); break;
@@ -388,6 +408,49 @@ export class Game {
     this.command({ type: 'undo' });
   }
 
+  /** R picks the road tool; pressed again it cycles through the road types you can build. */
+  private cycleRoad(): void {
+    if (tool.value.id !== 'road') { setTool('road'); return; }
+    const s = this.lastStats;
+    const kinds = (Object.keys(BALANCE.transport.roads) as RoadKind[]).filter((k) => {
+      const y = BALANCE.transport.roads[k].unlockYear;
+      return !y || s?.difficulty === 'sandbox' || (s?.year ?? 0) >= y;
+    });
+    const next = kinds[(kinds.indexOf(tool.value.road) + 1) % kinds.length];
+    tool.value = { ...tool.value, road: next };
+    toast(`${BALANCE.transport.roads[next].name} (R for the next type)`, 'info', 1500);
+    this.previewDirty = true;
+  }
+
+  private problemIdx = { power: -1, water: -1 };
+  private highlight: { b: Building; until: number } | null = null;
+
+  /** Buildings with a problem the player can fix, in a stable order. */
+  problems(kind: 'power' | 'water'): Building[] {
+    if (!this.view) return [];
+    const test = kind === 'power' ? lacksPower : lacksWater;
+    return Array.from(this.view.buildings.values()).filter(test).sort((a, b) => a.id - b.id);
+  }
+
+  /** Jump to the next building without power (or water), highlight it and show what it needs. */
+  findProblem(kind: 'power' | 'water'): void {
+    const list = this.problems(kind);
+    if (!list.length) { toast(kind === 'power' ? 'Every building has power.' : 'Every building that needs water has it.', 'success', 2500); return; }
+    this.problemIdx[kind] = (this.problemIdx[kind] + 1) % list.length;
+    const b = list[this.problemIdx[kind]];
+    this.centerOn(b.x + b.size / 2, b.y + b.size / 2);
+    if (this.camera.targetZoom < 0.75) this.camera.zoom = this.camera.targetZoom = 1;
+    this.highlight = { b, until: this.elapsed + 3000 };
+    this.queryAt(b.x, b.y);
+    toast(`${kind === 'power' ? 'No power' : 'No water'}: ${this.problemIdx[kind] + 1} of ${list.length}`, 'info', 1800);
+    this.previewDirty = true;
+  }
+
+  private async queryAt(x: number, y: number): Promise<void> {
+    const r = await this.sim.query(x, y);
+    if (r) queryInfo.value = { ...r, x, y };
+  }
+
   private async query(p: Pick): Promise<void> {
     const r = await this.sim.query(p.x, p.y);
     if (r) queryInfo.value = { ...r, x: p.x, y: p.y };
@@ -424,6 +487,17 @@ export class Game {
     g.clear();
     cursorInfo.value = null;
     const m = this.view;
+    // Pulsing outline around a building found with the problem finder.
+    const hl = this.highlight;
+    if (m && hl) {
+      if (this.elapsed > hl.until) this.highlight = null;
+      else {
+        const a = 0.5 + 0.5 * Math.sin(this.elapsed / 120);
+        for (let dy = 0; dy < hl.b.size; dy++) for (let dx = 0; dx < hl.b.size; dx++) {
+          g.poly(this.tilePoly(hl.b.x + dx, hl.b.y + dy)).fill({ color: 0xffd040, alpha: 0.15 + 0.25 * a }).stroke({ color: 0xffd040, width: 2.5 / this.camera.zoom, alpha: 0.6 + 0.4 * a });
+        }
+      }
+    }
     const p = this.hover;
     if (!m || !p) return;
     const t = tool.value;
@@ -480,7 +554,9 @@ export class Game {
         }
         g.poly(pts, false).stroke({ color: 0xffffff, width: 2 / this.camera.zoom, alpha: 0.6 });
       }
-      info(plan.ok && spec ? `${spec.name}: $${plan.cost.toLocaleString()} · upkeep $${spec.upkeep.toLocaleString()}/yr` : plan.reason ?? "Can't build here", !plan.ok);
+      const lvl = plan.levelCost ? ` (incl. $${plan.levelCost.toLocaleString()} leveling)` : '';
+      const notes = plan.ok && spec ? this.siteNotes(t.civic, p.x, p.y, spec.size) : '';
+      info(plan.ok && spec ? `${spec.name}: $${plan.cost.toLocaleString()}${lvl} · upkeep $${spec.upkeep.toLocaleString()}/yr${notes}` : plan.reason ?? "Can't build here", !plan.ok);
       return;
     }
     if (t.id === 'bulldoze') {
@@ -531,7 +607,8 @@ export class Game {
       const st = this.lastStats;
       const plan = planPlant(m, t.plant, p.x, p.y, st?.year ?? 0, st?.difficulty === 'sandbox');
       for (const pt of plan.tiles) tile(pt.x, pt.y, pt.ok && plan.ok ? good : bad);
-      info(plan.ok ? `${spec.name}: ${spec.output.toLocaleString()} MW, $${plan.cost.toLocaleString()}` : plan.reason ?? "Can't build here", !plan.ok);
+      const lvl = plan.levelCost ? ` (incl. $${plan.levelCost.toLocaleString()} leveling)` : '';
+      info(plan.ok ? `${spec.name}: ${spec.output.toLocaleString()} MW, $${plan.cost.toLocaleString()}${lvl}` : plan.reason ?? "Can't build here", !plan.ok);
       return;
     }
     if (t.id === 'plop') {
@@ -572,6 +649,34 @@ export class Game {
       return;
     }
     if (t.id === 'query') tile(p.x, p.y, 0xffffff, 0.25);
+  }
+
+  /** Heads-up for a service site: no power nearby, no pipes, pumps beside water. */
+  private siteNotes(kind: string, x: number, y: number, size: number): string {
+    const m = this.view!;
+    const n = m.n;
+    const spec = BALANCE.civic[kind];
+    const ring: number[] = [];
+    for (let k = -1; k <= size; k++) {
+      for (const [tx, ty] of [[x + k, y - 1], [x + k, y + size], [x - 1, y + k], [x + size, y + k]]) {
+        if (tx >= 0 && ty >= 0 && tx < n && ty < n) ring.push(ty * n + tx);
+      }
+    }
+    const notes: string[] = [];
+    if (civicNeedsPower(spec)) {
+      // Power arrives through touching zones, buildings or power lines.
+      const grid = ring.some((ti) => m.power[ti] || m.zones[ti] || (m.bldg[ti] && (m.buildings.get(m.bldg[ti])?.powered ?? false)));
+      if (!grid) notes.push('⚠ Not connected to power: place it touching powered zones or buildings, or run a power line to it');
+    }
+    if (spec.category === 'water' || spec.category === 'waterTreatment') {
+      const piped = ring.some((ti) => m.pipes[ti]);
+      if (!piped) notes.push('Connect pipes to it in the underground view (U)');
+      if (kind === 'water-pump') {
+        const wet = ring.some((ti) => isWaterTile(m, ti % n, Math.floor(ti / n)));
+        notes.push(wet ? 'Next to water: pumps twice as much' : 'Tip: next to water it pumps twice as much');
+      }
+    }
+    return notes.length ? `\n${notes.join('\n')}` : '';
   }
 
   // -------------------------------------------------------------- controls

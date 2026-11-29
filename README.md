@@ -44,10 +44,12 @@ On a free GitHub plan the repository must be public for Pages to work.
 | Right / middle drag, arrows, WASD | Pan |
 | Mouse wheel, `+` / `-` | Zoom (25%–250%, smooth) |
 | `Q` / `E` | Rotate the map |
-| `R` road, `Z` zone, `P` power line, `B` bulldoze, `I` query, `T` plant trees, `Esc` pan tool | Tools |
+| `R` road (press again to cycle street → road → avenue → one-way → highway), `Z` zone, `P` power line, `B` bulldoze, `I` query, `T` plant trees, `Esc` pan tool | Tools |
 | `U` | Underground view (water pipes, subway tunnels, water coverage) |
 | `M` | Data maps on/off (pick one from the map button: crime, pollution, traffic, coverage…) |
 | `G` | Graphs window |
+| ⚡ / 💧 buttons (top bar) | Appear when buildings lack power or water: click to jump to the next one |
+| Click the news ticker | Message log (tips, news and warnings you may have missed) |
 | `[` / `]` | Brush size for landscape tools |
 | `Ctrl+Z` | Undo (up to 10 steps, refunds cost) |
 | `Space` | Pause / resume |

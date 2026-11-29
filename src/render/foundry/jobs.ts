@@ -20,7 +20,7 @@ import { renderConstruction } from './buildings/construction';
  *   hw|mask|bits|pillar     elevated highway piece
  *   or|dir|bits             highway on-ramp
  *   veh|kind|color|axis     vehicle
- *   f|lowBits               foundation
+ *   f|dddd                  foundation (depth in steps below the base per corner T,R,B,L; legacy: f|lowBits)
  *   tr|density|type|variant tree cluster
  *   b|kind|size|variant|k   building
  *   cs|size|stage|density|k construction site
@@ -39,7 +39,7 @@ export function runJob(key: string, res: number): SpriteImage[] {
     case 'hw': return [renderHighway(+p[1], +p[2], p[3] === '1', res)];
     case 'or': return [renderOnRamp(+p[1], +p[2], res)];
     case 'veh': return [renderVehicle(+p[1], +p[2], +p[3], res)];
-    case 'f': return [renderFoundation(+p[1], res)];
+    case 'f': return [renderFoundation(p[1].length === 4 ? p[1].split('').map(Number) : [0, 1, 2, 3].map((i) => (+p[1] >> i) & 1), res)];
     case 'tr': return [renderTreeTile(+p[1], +p[2] as TreeType, +p[3], res)];
     case 'b': return [renderBuilding(p[1], +p[2], +p[3], +p[4], res)];
     case 'cs': return [renderConstruction(+p[1], +p[2], +p[3], +p[4], res)];

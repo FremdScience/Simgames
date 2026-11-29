@@ -115,7 +115,9 @@ export class Engine implements SimCtx {
     const e = new Engine(createCityState(params));
     e.state.meta.createdAt = new Date().toISOString();
     updateLandValue(e.state);
-    e.message('info', `Welcome, Mayor ${e.state.meta.mayorName}! Shape the land, then found ${e.state.meta.cityName}.`);
+    const name = e.state.meta.mayorName.trim();
+    const mayor = !name || name.toLowerCase() === 'mayor' ? 'Mayor' : `Mayor ${name}`;
+    e.message('info', `Welcome, ${mayor}! Shape the land, then found ${e.state.meta.cityName}.`);
     return e;
   }
 
@@ -440,6 +442,7 @@ export class Engine implements SimCtx {
     if (!plan.ok) return { ok: false, message: plan.reason };
     if (!this.canAfford(plan.cost)) return this.notEnough(plan.cost);
     const txn = newTxn();
+    for (const [ci, h] of plan.heights) this.setHeight(txn, ci, h);
     for (const ti of plan.clearTrees) this.setTree(txn, ti, 0);
     for (let dy = 0; dy < spec.size; dy++) for (let dx = 0; dx < spec.size; dx++) {
       const ti = (cmd.y + dy) * s.n + cmd.x + dx;
@@ -506,6 +509,7 @@ export class Engine implements SimCtx {
     if (!plan.ok) return { ok: false, message: plan.reason };
     if (!this.canAfford(plan.cost)) return this.notEnough(plan.cost);
     const txn = newTxn();
+    for (const [ci, h] of plan.heights) this.setHeight(txn, ci, h);
     for (const ti of plan.clearTrees) this.setTree(txn, ti, 0);
     const code = zoneCode(cmd.zone, cmd.density);
     for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) this.setZone(txn, (cmd.y + dy) * s.n + cmd.x + dx, code);
@@ -602,6 +606,7 @@ export class Engine implements SimCtx {
     if (!plan.ok) return { ok: false, message: plan.reason };
     if (!this.canAfford(plan.cost)) return this.notEnough(plan.cost);
     const txn = newTxn();
+    for (const [ci, h] of plan.heights) this.setHeight(txn, ci, h);
     for (const ti of plan.clearTrees) this.setTree(txn, ti, 0);
     for (let dy = 0; dy < spec.size; dy++) for (let dx = 0; dx < spec.size; dx++) {
       const ti = (cmd.y + dy) * s.n + cmd.x + dx;

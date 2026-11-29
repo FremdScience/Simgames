@@ -34,7 +34,17 @@ export const tool = signal<ToolState>({
   id: 'pan', brush: 1, plop: { zone: 'res', density: 1, size: 1 }, zone: { kind: 'res', density: 1 }, plant: 'coal',
   road: 'road', civic: 'police',
 });
-export const messages = signal<GameMessage[]>([]);
+/** A game message as the UI tracks it (id = arrival order, for the scrolling ticker). */
+export interface UiMessage extends GameMessage {
+  id: number;
+}
+export const messages = signal<UiMessage[]>([]);
+let messageSeq = 1;
+/** Add messages from the simulation (keeps the last 60 for the message log). */
+export function pushMessages(m: GameMessage[]): void {
+  if (!m.length) return;
+  messages.value = [...messages.value, ...m.map((x) => ({ ...x, id: messageSeq++ }))].slice(-60);
+}
 export const toasts = signal<Toast[]>([]);
 export const cursorInfo = signal<{ text: string; x: number; y: number; bad?: boolean } | null>(null);
 export const dialog = signal<DialogId>(null);
