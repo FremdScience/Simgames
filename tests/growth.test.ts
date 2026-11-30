@@ -69,6 +69,41 @@ describe('zoning and power', () => {
     expect(f - e.state.funds).toBe(11 * BALANCE.costs.powerLine); // only the 11 open tiles are paid for
   });
 
+  it('clicking a plant or pump shows how much of its capacity is used and spare', () => {
+    const e = starterTown();
+    months(e, 12);
+    const plant = e.query(50, 40)!;
+    const use = plant.lines.find((l) => l.startsWith('In use:'))!;
+    expect(use).toMatch(/In use: [\d,]+ of [\d,]+ MW \(\d+%\) · [\d,]+ MW spare/);
+    const pct = Number(/\((\d+)%\)/.exec(use)![1]);
+    const st = e.state.stats;
+    expect(pct).toBe(Math.round(Math.min(1, st.powerDemand / st.powerSupply) * 100));
+    const pump = e.query(12, 35)!;
+    expect(pump.lines.some((l) => /In use: [\d,]+ of [\d,]+ units \(\d+%\)/.test(l))).toBe(true);
+  });
+
+  it('zoning over a power line replaces the line and keeps the land beyond it powered', () => {
+    const e = Engine.newGame(params({ size: 64, terrain: flat, startYear: 1950 }));
+    e.apply({ type: 'foundCity' });
+    const n = e.state.n;
+    e.apply({ type: 'plant', kind: 'coal', x: 50, y: 40 });
+    expect(e.apply({ type: 'powerLine', x0: 49, y0: 41, x1: 10, y1: 41 }).ok).toBe(true);
+    e.apply({ type: 'zone', x0: 6, y0: 40, x1: 9, y1: 42, zone: 'res', density: 1 }); // at the far end
+    expect(computePower(e.state).powered[41 * n + 7]).toBe(1);
+    // Zone a block right across the middle of the line.
+    expect(e.apply({ type: 'zone', x0: 20, y0: 38, x1: 30, y1: 44, zone: 'com', density: 1 }).ok).toBe(true);
+    expect(e.state.power[41 * n + 25]).toBe(0);
+    expect(e.state.zones[41 * n + 25]).not.toBe(0);
+    expect(e.state.power[41 * n + 31]).toBe(1); // the rest of the line stays up
+    const r = computePower(e.state);
+    expect(r.powered[41 * n + 25]).toBe(1);
+    expect(r.powered[41 * n + 7]).toBe(1); // still connected through the zone
+    // Undo brings the line back.
+    e.apply({ type: 'undo' });
+    expect(e.state.power[41 * n + 25]).toBe(1);
+    expect(e.state.zones[41 * n + 25]).toBe(0);
+  });
+
   it('plants are locked by year unless sandbox', () => {
     const e = Engine.newGame(params({ size: 64, terrain: flat, startYear: 1900 }));
     e.apply({ type: 'foundCity' });

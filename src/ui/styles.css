@@ -249,3 +249,17 @@ svg.graph { width: 100%; height: 140px; display: block; background: rgba(0, 0, 0
 .deal.missed { border-left: 4px solid #e05050; }
 .deal.business-offer { display: block; border-left: 4px solid var(--accent); }
 .deal.business-offer .row-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+
+/* Phase 5: rewards and emergencies */
+.tool .tool-badge { position: absolute; top: -3px; right: -4px; margin: 0; min-width: 14px; line-height: 14px; font-size: 9px; padding: 0 3px; }
+.tool.alarm { animation: alarm-pulse 1s ease-in-out infinite; }
+@keyframes alarm-pulse { 50% { box-shadow: 0 0 0 2px #e0533a inset; } }
+.emergency-list { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
+.emergency-row { display: flex; justify-content: space-between; font-size: 12px; }
+.check-row { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 2px 0 6px; }
+.disaster-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.disaster-cell { display: flex; gap: 2px; }
+.disaster-cell .btn:first-child { flex: 1; text-align: left; }
+.disaster-cell .dice { padding: 0 6px; }
+/* Long menus open from the top of the screen and scroll instead of running off the bottom. */
+.flyout.tall-flyout { position: fixed; top: 64px; left: 64px; max-height: calc(100vh - 120px); overflow-y: auto; }

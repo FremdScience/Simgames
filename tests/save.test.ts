@@ -115,9 +115,24 @@ describe('migrations', () => {
     for (let i = 0; i < 90; i++) e.tick();
   });
 
+  it('v4 saves migrate: empty disaster layers, no rewards yet, random disasters per difficulty', async () => {
+    const bytes = new Uint8Array(Buffer.from(readFileSync(new URL('./fixtures/v4-small-city.simbuilder.b64', import.meta.url), 'utf8'), 'base64'));
+    const e = new Engine(deserializeState(await decodeSaveFile(bytes)));
+    const s = e.state;
+    expect(s.rubble.length).toBe(s.n * s.n);
+    expect(s.fire.every((v) => v === 0)).toBe(true);
+    expect(s.flood.every((v) => v === 0)).toBe(true);
+    expect(s.disasters.active).toEqual([]);
+    expect(s.disasters.lastDay).toBe(s.day); // no random disaster straight after loading an old city
+    expect(s.rewards.unlocked).toEqual([]);
+    expect(s.settings.disasters).toBe(s.meta.difficulty !== 'sandbox');
+    expect(s.lastReport.landmarks).toBe(0);
+    for (let i = 0; i < 90; i++) e.tick();
+  });
+
   it('every committed fixture save still loads', async () => {
     // Fixtures are stored base64-encoded (text) copies of real .simbuilder files.
-    const fixtures = ['v1-small-city.simbuilder.b64', 'v2-small-city.simbuilder.b64', 'v3-small-city.simbuilder.b64', 'v4-small-city.simbuilder.b64'];
+    const fixtures = ['v1', 'v2', 'v3', 'v4', 'v5'].map((v) => `${v}-small-city.simbuilder.b64`);
     for (const f of fixtures) {
       const bytes = new Uint8Array(Buffer.from(readFileSync(new URL(`./fixtures/${f}`, import.meta.url), 'utf8'), 'base64'));
       const save = await decodeSaveFile(bytes);

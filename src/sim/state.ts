@@ -6,7 +6,7 @@ import { generateNeighbors } from './names';
 import { BALANCE } from '../config/balance';
 import type {
   Budget, Building, CityMeta, CitySettings, CityStats, Demand, GameMessage, GoalState, Loan, MonthReport,
-  MonthlyRecord, NewGameParams, Phase, PolicyState,
+  DisasterState, MonthlyRecord, NewGameParams, Phase, PolicyState, RewardState,
 } from '../shared/types';
 import { generateTerrain } from './terrain/generate';
 
@@ -68,6 +68,16 @@ export interface CityState {
   tipsShown: number;
   /** Ordinances, petitions, deals and news bookkeeping (Phase 4). */
   policy: PolicyState;
+  /** Phase 5: rubble (1..4), burning days, flood days per tile. */
+  rubble: Uint8Array;
+  fire: Uint8Array;
+  flood: Uint8Array;
+  disasters: DisasterState;
+  rewards: RewardState;
+}
+
+export function defaultDisasters(): DisasterState {
+  return { active: [], units: [], nextId: 1, lastDay: 0 };
 }
 
 export function defaultPolicy(seed: number, cityName: string): PolicyState {
@@ -93,7 +103,7 @@ export function emptyReport(): MonthReport {
   return {
     resTax: 0, comTax: 0, indTax: 0, roads: 0, power: 0, loans: 0, construction: 0,
     police: 0, fire: 0, health: 0, education: 0, parks: 0, utilities: 0, transit: 0,
-    ordinances: 0, ordinanceIncome: 0, deals: 0, dealIncome: 0, businessIncome: 0,
+    ordinances: 0, ordinanceIncome: 0, deals: 0, dealIncome: 0, businessIncome: 0, landmarks: 0,
   };
 }
 
@@ -103,6 +113,7 @@ export function emptyStats(): CityStats {
     avgLandValue: 0, avgPollution: 0, crime: 0, fireRisk: 0, health: 50, education: 20, lifeExpectancy: 60,
     waterSupply: 0, waterDemand: 0, waterTreated: 0, dry: 0, garbageMade: 0, garbageCapacity: 0, garbageBacklog: 0,
     traffic: 0, commute: 0, transitRiders: 0, inmates: 0, jailCapacity: 0, hasSeaport: false, airport: 0,
+    burning: 0, flooded: 0, rubble: 0,
   };
 }
 
@@ -162,7 +173,7 @@ export function createCityState(params: NewGameParams): CityState {
     nextBuildingId: 1,
     history: [],
     messages: [],
-    settings: { autosaveYears: BALANCE.save.defaultAutosaveYears },
+    settings: { autosaveYears: BALANCE.save.defaultAutosaveYears, disasters: params.difficulty !== 'sandbox' },
     month: { income: 0, expenses: 0 },
     budget: defaultBudget(),
     loans: [],
@@ -175,6 +186,11 @@ export function createCityState(params: NewGameParams): CityState {
     lastReport: emptyReport(),
     tipsShown: 0,
     policy: defaultPolicy(params.terrain.seed, params.cityName),
+    rubble: new Uint8Array(n * n),
+    fire: new Uint8Array(n * n),
+    flood: new Uint8Array(n * n),
+    disasters: defaultDisasters(),
+    rewards: { unlocked: [] },
   };
 }
 
@@ -199,5 +215,5 @@ export function reportIncome(r: MonthReport): number {
 /** Monthly running costs in a report (everything except one-off construction). */
 export function reportUpkeep(r: MonthReport): number {
   return r.roads + r.power + r.loans + r.police + r.fire + r.health + r.education + r.parks + r.utilities + r.transit
-    + (r.ordinances ?? 0) + (r.deals ?? 0);
+    + (r.ordinances ?? 0) + (r.deals ?? 0) + (r.landmarks ?? 0);
 }

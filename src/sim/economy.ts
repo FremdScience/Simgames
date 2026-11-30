@@ -4,6 +4,7 @@ import type { ZoneKind } from '../shared/types';
 import type { SimCtx } from './ctx';
 import { plantOutput } from './power';
 import { cityModifiers } from './policy';
+import { arcologyPeople } from './rewards';
 import { civicUpkeep } from './services';
 import { type CityState, emptyReport, reportIncome, reportUpkeep } from './state';
 
@@ -22,7 +23,12 @@ export interface Census {
 export function census(state: CityState): Census {
   const c: Census = { population: 0, comJobs: 0, indJobs: 0, resPotential: 0, comPotential: 0, indPotential: 0 };
   for (const b of state.buildings.values()) {
-    if (b.zone === 'civic' || b.abandoned) continue;
+    if (b.zone === 'civic') {
+      const a = arcologyPeople(b);
+      if (a.residents) { c.population += a.residents; c.resPotential += a.residents; c.comJobs += a.jobs; c.comPotential += a.jobs; }
+      continue;
+    }
+    if (b.abandoned) continue;
     const done = b.stage >= STAGES;
     const filled = done ? b.capacity * b.occupancy : 0;
     // Potential: occupied part plus room that's being built or could fill quickly.
@@ -151,7 +157,16 @@ export function monthlyBudget(ctx: SimCtx, infra: InfraUpkeep): void {
   const sandbox = s.meta.difficulty === 'sandbox';
   const n = s.n;
   for (const b of s.buildings.values()) {
-    if (b.zone === 'civic' || b.abandoned || b.stage < STAGES) continue;
+    if (b.zone === 'civic') {
+      // Arcology residents and businesses pay taxes like everyone else.
+      const a = arcologyPeople(b);
+      if (a.residents) {
+        r.resTax += (a.residents / 12) * s.budget.tax.res * T.perResident;
+        r.comTax += (a.jobs / 12) * s.budget.tax.com * T.perComJob;
+      }
+      continue;
+    }
+    if (b.abandoned || b.stage < STAGES) continue;
     const lv = s.landValue[b.y * n + b.x] / 255;
     const mult = 0.5 + lv;
     const amount = b.capacity * b.occupancy * mult / 12;
@@ -272,6 +287,9 @@ export function updateApproval(ctx: SimCtx, popYearAgo: number): void {
   }
   f(cityModifiers(s, 'ordinances').approval, 'Ordinances');
   f(cityModifiers(s, 'business').approval, 'Business deals');
+  f(cityModifiers(s, 'rewards').approval, 'Landmarks and rewards');
+  if (s.disasters.active.length) f(-BALANCE.disasters.approvalHit, 'Disaster under way');
+  if (s.stats.rubble > 0) f(-Math.min(5, s.stats.rubble / 30), 'Rubble in the streets');
   f(s.policy.goodwill, s.policy.goodwill >= 0 ? 'Listening to petitions' : 'Ignoring petitions');
   let target: number = A.start;
   for (const [v] of factors) target += v;

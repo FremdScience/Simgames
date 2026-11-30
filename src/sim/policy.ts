@@ -24,13 +24,16 @@ export function businessSpec(b: Building) {
 }
 
 /** Sum of every active ordinance's and placed business deal's effects. */
-export function cityModifiers(state: CityState, which: 'all' | 'ordinances' | 'business' = 'all'): Modifiers {
+export function cityModifiers(state: CityState, which: 'all' | 'ordinances' | 'business' | 'rewards' = 'all'): Modifiers {
   const m = emptyModifiers();
   const add = (e: Partial<Modifiers>) => {
     for (const k of Object.keys(e) as (keyof Modifiers)[]) m[k] += e[k] ?? 0;
   };
-  if (which !== 'business') for (const id of state.policy?.ordinances ?? []) { const o = BALANCE.ordinances[id]; if (o) add(o.effects); }
-  if (which !== 'ordinances') for (const b of state.buildings.values()) { const spec = businessSpec(b); if (spec) add(spec.effects); }
+  if (which === 'all' || which === 'ordinances') for (const id of state.policy?.ordinances ?? []) { const o = BALANCE.ordinances[id]; if (o) add(o.effects); }
+  if (which === 'all' || which === 'business') for (const b of state.buildings.values()) { const spec = businessSpec(b); if (spec) add(spec.effects); }
+  if (which === 'all' || which === 'rewards') {
+    for (const b of state.buildings.values()) { const rs = b.zone === 'civic' ? BALANCE.rewards[b.kind] : undefined; if (rs) add(rs.effects); }
+  }
   return m;
 }
 

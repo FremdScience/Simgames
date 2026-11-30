@@ -1,10 +1,10 @@
 /**
  * Messages between the main thread (UI/renderer) and the simulation worker.
  */
-import type { Dept, PlantKind, RoadKind, SpeedName } from '../config/balance';
+import type { Dept, DisasterKind, PlantKind, RoadKind, SpeedName } from '../config/balance';
 import type {
   Budget, Building, CityStats, Demand, GameMessage, GoalConfig, GoalHealth, Loan, LoseReason, MonthReport, MonthlyRecord, NewGameParams, Phase,
-  PolicyState, ZoneKind,
+  DisasterState, PolicyState, RewardState, ZoneKind,
 } from './types';
 
 export type TerraformOp = 'raise' | 'lower' | 'level' | 'water';
@@ -37,7 +37,12 @@ export type Command =
   | { type: 'acceptDeal'; offerId: number }
   | { type: 'cancelDeal'; dealId: number }
   | { type: 'business'; accept: boolean }
-  | { type: 'placeBusiness'; kind: string; x: number; y: number };
+  | { type: 'placeBusiness'; kind: string; x: number; y: number }
+  | { type: 'reward'; kind: string; x: number; y: number }
+  | { type: 'disaster'; kind: DisasterKind; x?: number; y?: number }
+  | { type: 'dispatch'; unit: 'fire' | 'police'; x: number; y: number }
+  | { type: 'recallUnits' }
+  | { type: 'setDisasters'; on: boolean };
 
 export interface CommandResult {
   ok: boolean;
@@ -62,6 +67,9 @@ export interface WorldInit {
   oneway: Uint8Array;
   traffic: Uint8Array;
   watered: Uint8Array;
+  rubble: Uint8Array;
+  fire: Uint8Array;
+  flood: Uint8Array;
   bldg: Uint32Array;
   buildings: Building[];
 }
@@ -81,6 +89,9 @@ export interface WorldDelta {
   highway: Uint8Array;
   onramp: Uint8Array;
   oneway: Uint8Array;
+  rubble: Uint8Array;
+  fire: Uint8Array;
+  flood: Uint8Array;
   bldg: Uint32Array;
   /** Building changes in the order they happened. */
   buildings: BuildingOp[];
@@ -137,6 +148,14 @@ export interface HudStats {
   policy: PolicyState;
   /** What reaches each map edge (N, E, S, W): power, water pipes, roads. */
   connections: { power: boolean; water: boolean; road: boolean }[];
+  /** Disasters under way and dispatched units (Phase 5). */
+  disasters: DisasterState;
+  /** Fire and police units the city can dispatch. */
+  unitsAvailable: { fire: number; police: number };
+  randomDisasters: boolean;
+  rewards: RewardState;
+  /** Reward/landmark/arcology kinds already standing in the city. */
+  built: string[];
 }
 
 export interface CitySummary {
@@ -154,7 +173,9 @@ export interface CitySummary {
 export type GameEvent =
   | { kind: 'milestone'; fraction: number }
   | { kind: 'won'; summary: CitySummary }
-  | { kind: 'lost'; reason: LoseReason; summary: CitySummary };
+  | { kind: 'lost'; reason: LoseReason; summary: CitySummary }
+  | { kind: 'disaster'; disaster: DisasterKind; x: number; y: number }
+  | { kind: 'shake'; days: number };
 
 export interface QueryResult {
   title: string;

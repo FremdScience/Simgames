@@ -11,6 +11,7 @@ import { CIVIC_GENERATORS } from './civic';
 import { SERVICE_GENERATORS } from './services';
 import { TRANSPORT_GENERATORS } from './transport';
 import { BUSINESS_GENERATORS } from './business';
+import { REWARD_GENERATORS } from './rewards';
 
 export interface BuildingGenerator {
   kind: string;
@@ -22,7 +23,7 @@ export interface BuildingGenerator {
 }
 
 export const GENERATORS: Record<string, BuildingGenerator> = {};
-for (const g of [...RES_GENERATORS, ...COM_GENERATORS, ...IND_GENERATORS, ...CIVIC_GENERATORS, ...SERVICE_GENERATORS, ...TRANSPORT_GENERATORS, ...BUSINESS_GENERATORS]) GENERATORS[g.kind] = g;
+for (const g of [...RES_GENERATORS, ...COM_GENERATORS, ...IND_GENERATORS, ...CIVIC_GENERATORS, ...SERVICE_GENERATORS, ...TRANSPORT_GENERATORS, ...BUSINESS_GENERATORS, ...REWARD_GENERATORS]) GENERATORS[g.kind] = g;
 
 export function variantIndex(kind: string, variant: number): number {
   const g = GENERATORS[kind];

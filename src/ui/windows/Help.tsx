@@ -1,8 +1,9 @@
 import { dialog } from '../state';
 
 const KEYS: [string, string][] = [
-  ['Left drag', 'Use the current tool (pan tool: move the map)'],
-  ['Right / middle drag', 'Pan the map'],
+  ['Left click and drag', 'Move the map (pan tool and click tools such as query or placing buildings; a plain click still uses the tool)'],
+  ['Left drag with roads, zones, lines, bulldozer', 'Use the tool'],
+  ['Right / middle drag', 'Move the map with any tool'],
   ['Arrows / WASD', 'Pan the map'],
   ['Mouse wheel, + / -', 'Zoom'],
   ['Q / E', 'Rotate the map'],
@@ -16,6 +17,8 @@ const KEYS: [string, string][] = [
   ['M', 'Data maps on/off'],
   ['G', 'Graphs'],
   ['C', 'City Hall: advisors, ordinances, petitions, deals'],
+  ['★', 'Rewards, landmarks and arcologies (toolbar)'],
+  ['Siren', 'Emergencies: fire engines, police, disasters (toolbar)'],
   ['[ / ]', 'Brush size (landscape tools)'],
   ['Esc', 'Back to pan tool'],
   ['Ctrl+Z', 'Undo last action (up to 10)'],

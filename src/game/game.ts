@@ -5,6 +5,8 @@
 import { Application, Graphics } from 'pixi.js';
 import { BALANCE, type RoadKind, type SpeedName } from '../config/balance';
 import { civicNeedsPower } from '../sim/services';
+import { audio } from '../audio/audio';
+import type { SfxName } from '../audio/sfx';
 import type { Building } from '../shared/types';
 import type { Command, DataMapKind, HudStats, WorldInit } from '../shared/protocol';
 import { cornerToView, isoX, isoY, tileToView } from '../shared/geom';
@@ -20,6 +22,7 @@ import { SpriteStore } from '../render/spriteStore';
 import { renderMinimap } from '../render/thumbnail';
 import { WorldRenderer } from '../render/world';
 import { Vehicles } from '../render/vehicles';
+import { DisasterFx } from '../render/disasterFx';
 import { encodeSaveFile, saveFileName } from '../save/format';
 import type { SaveFile } from '../save/serialize';
 import { nextAutosaveSlot, writeSlot } from '../save/slots';
@@ -34,10 +37,16 @@ export type StartSpec = { type: 'new'; params: NewGameParams } | { type: 'load';
 
 type Drag =
   | { kind: 'pan'; sx: number; sy: number }
+  /** Left press with a click tool: becomes a pan if the mouse moves, otherwise a click on release. */
+  | { kind: 'click'; sx: number; sy: number; p: Pick }
   | { kind: 'road' | 'bulldoze' | 'zone' | 'dezone' | 'powerLine' | 'rail' | 'pipe' | 'subway'; x0: number; y0: number; x1: number; y1: number }
   | { kind: 'brush'; stroke: number; level: number; last: number };
 
 const BRUSH_REPEAT_MS = 130;
+/** How far (screen px) the mouse must move before a click turns into dragging the map. */
+const DRAG_SLOP = 6;
+/** Tools that act on a single click: left-dragging with them moves the map instead. */
+const CLICK_TOOLS = new Set(['query', 'civic', 'business', 'reward', 'disaster', 'dispatch', 'onramp', 'plant', 'plop']);
 const STAGES = BALANCE.zones.constructionStages;
 
 /** Finished buildings that should have power but don't. */
@@ -61,6 +70,9 @@ export class Game {
   view: CityView | null = null;
   world: WorldRenderer | null = null;
   vehicles: Vehicles | null = null;
+  fx: DisasterFx | null = null;
+  /** Camera shake (earthquakes): until when, in elapsed ms. */
+  private shakeUntil = 0;
   store: SpriteStore;
   sim: SimClient;
   private overlay = new Graphics();
@@ -95,11 +107,22 @@ export class Game {
         pushMessages(m);
         // Tips and news scroll by in the ticker; only warnings and good news also pop up.
         for (const msg of m) if (msg.kind === 'warning' || msg.kind === 'success') toast(msg.text, msg.kind, 5000);
+        if (m.some((x) => x.kind === 'warning')) audio.sfx('alert', 3000);
+        else if (m.some((x) => x.kind === 'success')) audio.sfx('chime', 1500);
+        else if (m.some((x) => x.kind === 'news')) audio.sfx('news', 4000);
       },
       yearStart: (year) => this.onYearStart(year),
       event: (e) => {
-        if (e.kind === 'won') { endScreen.value = { kind: 'won', summary: e.summary }; this.setSpeed('paused'); }
-        else if (e.kind === 'lost') { endScreen.value = { kind: 'lost', reason: e.reason, summary: e.summary }; this.setSpeed('paused'); }
+        if (e.kind === 'won') { endScreen.value = { kind: 'won', summary: e.summary }; this.setSpeed('paused'); audio.sfx('fanfare'); }
+        else if (e.kind === 'lost') { endScreen.value = { kind: 'lost', reason: e.reason, summary: e.summary }; this.setSpeed('paused'); audio.sfx('sad'); }
+        else if (e.kind === 'milestone') audio.sfx('fanfare');
+        else if (e.kind === 'shake') this.shakeUntil = this.elapsed + 900 + e.days * 500;
+        else if (e.kind === 'disaster') {
+          const cue: Record<string, SfxName[]> = {
+            fire: ['siren'], flood: ['rumble', 'siren'], tornado: ['wind', 'siren'], earthquake: ['boom', 'rumble'], riot: ['crowd', 'siren'], ufo: ['zap', 'siren'],
+          };
+          (cue[e.disaster] ?? ['alert']).forEach((name, i) => setTimeout(() => audio.sfx(name), i * 450));
+        }
       },
       error: (msg) => toast(`Simulation error: ${msg}`, 'error', 8000),
     });
@@ -138,6 +161,7 @@ export class Game {
     this.world.build(this.camera.rotation);
     this.world.overlay.addChild(this.overlay);
     this.vehicles = new Vehicles(this.view, this.world, this.store);
+    this.fx = new DisasterFx(this.view, this.world, this.store);
     undergroundSig.value = false;
     dataMapSig.value = null;
     this.app.stage.addChild(this.world.root);
@@ -187,13 +211,34 @@ export class Game {
     const root = this.world.root;
     root.scale.set(cam.zoom);
     root.position.set(cam.width / 2 - cam.x * cam.zoom, cam.height / 2 - cam.y * cam.zoom);
+    if (this.elapsed < this.shakeUntil) {
+      const left = Math.min(1, (this.shakeUntil - this.elapsed) / 600);
+      root.position.x += (Math.random() - 0.5) * 14 * left;
+      root.position.y += (Math.random() - 0.5) * 9 * left;
+    }
     const [x0, y0] = cam.screenToWorld(0, 0);
     const [x1, y1] = cam.screenToWorld(cam.width, cam.height);
     this.world.cull(x0 - 64, y0 - 64, x1 + 64, y1 + 64);
     this.world.setZoomForTextures(cam.zoom, this.app.renderer.resolution);
     this.world.tick(dt);
     this.vehicles?.update(dt, BALANCE.time.daysPerSecond[this.lastStats?.speed ?? 'paused']);
+    const running = (this.lastStats?.speed ?? 'paused') !== 'paused';
+    this.fx?.update(dt, this.lastStats?.disasters, running);
     zoomLevel.value = Math.round(cam.zoom * 100) / 100;
+    // City ambience follows zoom, city size and traffic (updated about once a second).
+    if (Math.floor(this.elapsed / 1000) !== Math.floor((this.elapsed - dt) / 1000) && this.lastStats) {
+      const st = this.lastStats;
+      audio.ambience(cam.zoom, Math.min(1, st.population / 30000), Math.min(1, st.city.traffic / 100 + st.population / 60000));
+      // Ongoing disasters keep making themselves heard.
+      if (running) {
+        if (st.city.burning > 0) audio.sfx('fire', 3500);
+        for (const d of st.disasters.active) {
+          if (d.kind === 'tornado') audio.sfx('wind', 2600);
+          else if (d.kind === 'ufo' && Math.random() < 0.6) audio.sfx('zap', 1500);
+          else if (d.kind === 'riot') audio.sfx('crowd', 3800);
+        }
+      }
+    }
     // Brush tools repeat while the mouse is held.
     if (this.drag?.kind === 'brush' && this.elapsed - this.drag.last > BRUSH_REPEAT_MS) {
       this.drag.last = this.elapsed;
@@ -240,6 +285,9 @@ export class Game {
       this.cleanup.push(() => el.removeEventListener(ev, fn as EventListener, opts));
     };
     on(cv, 'contextmenu', (e) => e.preventDefault());
+    // Middle-button drags pan the map; don't let the browser start its own auto-scroll.
+    on(cv, 'mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
+    on(cv, 'auxclick', (e) => e.preventDefault());
     on(cv, 'pointerdown', (e) => this.onDown(e));
     on(window, 'pointermove', (e) => this.onMove(e));
     on(window, 'pointerup', (e) => this.onUp(e));
@@ -275,26 +323,21 @@ export class Game {
     const t = tool.value.id;
     if (e.button === 1 || e.button === 2 || (e.button === 0 && t === 'pan')) {
       this.drag = { kind: 'pan', sx, sy };
+      this.updateCursor();
       return;
     }
     if (e.button !== 0) return;
     const p = this.pickAt(sx, sy);
+    if (CLICK_TOOLS.has(t)) {
+      // Decide on release: a click uses the tool, a drag moves the map.
+      if (p) this.drag = { kind: 'click', sx, sy, p };
+      else { this.drag = { kind: 'pan', sx, sy }; this.updateCursor(); }
+      return;
+    }
     if (!p) return;
     switch (t) {
       case 'road': case 'bulldoze': case 'zone': case 'dezone': case 'powerLine': case 'rail': case 'pipe': case 'subway':
         this.drag = { kind: t, x0: p.x, y0: p.y, x1: p.x, y1: p.y };
-        break;
-      case 'civic':
-        this.command({ type: 'civic', kind: tool.value.civic, x: p.x, y: p.y });
-        break;
-      case 'business':
-        this.command({ type: 'placeBusiness', kind: tool.value.business, x: p.x, y: p.y }).then((ok) => { if (ok) setTool('pan'); });
-        break;
-      case 'onramp':
-        this.command({ type: 'onramp', x: p.x, y: p.y });
-        break;
-      case 'plant':
-        this.command({ type: 'plant', kind: tool.value.plant, x: p.x, y: p.y });
         break;
       case 'raise': case 'lower': case 'level': case 'water': case 'treesAdd': case 'treesRemove': {
         const level = this.view.heights[cornerIndex(this.view.n, p.cx, p.cy)];
@@ -304,6 +347,34 @@ export class Game {
         this.applyBrush(d);
         break;
       }
+    }
+    this.previewDirty = true;
+  }
+
+  /** Use a single-click tool on a tile. */
+  private clickTool(t: string, p: Pick): void {
+    switch (t) {
+      case 'civic':
+        this.command({ type: 'civic', kind: tool.value.civic, x: p.x, y: p.y });
+        break;
+      case 'business':
+        this.command({ type: 'placeBusiness', kind: tool.value.business, x: p.x, y: p.y }).then((ok) => { if (ok) setTool('pan'); });
+        break;
+      case 'reward':
+        this.command({ type: 'reward', kind: tool.value.reward, x: p.x, y: p.y }).then((ok) => { if (ok) setTool('pan'); });
+        break;
+      case 'disaster':
+        this.command({ type: 'disaster', kind: tool.value.disaster, x: p.x, y: p.y }).then((ok) => { if (ok) setTool('pan'); });
+        break;
+      case 'dispatch':
+        this.command({ type: 'dispatch', unit: tool.value.unit, x: p.x, y: p.y });
+        break;
+      case 'onramp':
+        this.command({ type: 'onramp', x: p.x, y: p.y });
+        break;
+      case 'plant':
+        this.command({ type: 'plant', kind: tool.value.plant, x: p.x, y: p.y });
+        break;
       case 'plop': {
         const pl = tool.value.plop;
         this.command({ type: 'plop', zone: pl.zone, density: pl.density, x: p.x, y: p.y, size: pl.size });
@@ -316,14 +387,28 @@ export class Game {
     this.previewDirty = true;
   }
 
+  private cursorStyle = '';
+  /** Grab hand for the pan tool, closed hand while dragging the map. */
+  updateCursor(): void {
+    const c = this.drag?.kind === 'pan' ? 'grabbing' : tool.value.id === 'pan' ? 'grab' : '';
+    if (c !== this.cursorStyle) { this.cursorStyle = c; this.app.canvas.style.cursor = c; }
+  }
+
   private onMove(e: PointerEvent): void {
     const [sx, sy] = this.local(e);
     const dxs = sx - this.mouse.x, dys = sy - this.mouse.y;
     this.mouse.x = sx;
     this.mouse.y = sy;
-    if (this.drag?.kind === 'pan') {
+    const d = this.drag;
+    if (d?.kind === 'click' && Math.hypot(sx - d.sx, sy - d.sy) > DRAG_SLOP) {
+      // The mouse moved: this is a drag, so move the map (including the distance already covered).
+      this.drag = { kind: 'pan', sx: d.sx, sy: d.sy };
+      this.camera.pan(sx - d.sx, sy - d.sy);
+      this.updateCursor();
+    } else if (d?.kind === 'pan') {
       this.camera.pan(dxs, dys);
     }
+    this.updateCursor();
     this.previewDirty = true;
   }
 
@@ -332,6 +417,8 @@ export class Game {
     this.drag = null;
     if (!d) return;
     this.app.canvas.releasePointerCapture?.(e.pointerId);
+    this.updateCursor();
+    if (d.kind === 'click') { this.clickTool(tool.value.id, d.p); return; }
     if (d.kind === 'pan' || d.kind === 'brush') return;
     const r = { x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 };
     if (d.kind === 'road') this.command({ type: 'road', ...r, kind: tool.value.road });
@@ -357,7 +444,7 @@ export class Game {
       case 'KeyE': this.rotate(1); break;
       case 'Equal': case 'NumpadAdd': this.camera.zoomStep(1); break;
       case 'Minus': case 'NumpadSubtract': this.camera.zoomStep(-1); break;
-      case 'Escape': setTool('pan'); break;
+      case 'Escape': if (flyout.value) flyout.value = null; else setTool('pan'); break;
       case 'KeyB': setTool('bulldoze'); break;
       case 'KeyR': this.cycleRoad(); break;
       case 'KeyI': setTool('query'); break;
@@ -405,6 +492,8 @@ export class Game {
     const r = await this.sim.send(cmd);
     if (!r.ok && r.message) toast(r.message, 'error');
     else if (r.ok && r.message && !quietOk) toast(r.message, 'info');
+    const sound = commandSound(cmd, r.ok, r.cost ?? 0);
+    if (sound) audio.sfx(sound, sound === 'place' ? 120 : 60);
     return r.ok;
   }
 
@@ -464,7 +553,7 @@ export class Game {
     if (!this.mouse.inside && !this.drag) { this.hover = null; return; }
     this.hover = this.pickAt(this.mouse.x, this.mouse.y);
     const d = this.drag;
-    if (this.hover && d && d.kind !== 'pan' && d.kind !== 'brush') {
+    if (this.hover && d && d.kind !== 'pan' && d.kind !== 'brush' && d.kind !== 'click') {
       d.x1 = this.hover.x;
       d.y1 = this.hover.y;
     }
@@ -546,26 +635,53 @@ export class Game {
       info(plan.ok ? `On-ramp $${plan.cost}` : plan.reason ?? "Can't build here", !plan.ok);
       return;
     }
+    if (t.id === 'reward') {
+      const spec = BALANCE.rewards[t.reward];
+      if (!spec) return;
+      const plan = planBuilding(m, p.x, p.y, spec.size, 0);
+      let ok = plan.ok;
+      let reason = plan.reason;
+      if (ok && spec.needsWater) {
+        let wet = false;
+        for (let k = -1; k <= spec.size && !wet; k++) {
+          for (const [tx, ty] of [[p.x + k, p.y - 1], [p.x + k, p.y + spec.size], [p.x - 1, p.y + k], [p.x + spec.size, p.y + k]]) {
+            if (tx >= 0 && ty >= 0 && tx < m.n && ty < m.n && isWaterTile(m, tx, ty)) { wet = true; break; }
+          }
+        }
+        if (!wet) { ok = false; reason = `The ${spec.name} must touch water.`; }
+      }
+      for (const pt of plan.tiles) tile(pt.x, pt.y, pt.ok && ok ? good : bad);
+      if (spec.radius && plan.tiles.length) this.drawRing(g, p.x + spec.size / 2, p.y + spec.size / 2, spec.radius);
+      const price = spec.cost ? `$${(spec.cost + plan.cost).toLocaleString()}` : plan.cost ? `free (site work $${plan.cost.toLocaleString()})` : 'free';
+      const fill = spec.group === 'arcology' ? ' · needs power and water' : '';
+      info(ok ? `${spec.name}: ${price}${spec.upkeep ? ` · upkeep $${spec.upkeep.toLocaleString()}/yr` : ''}${fill}` : reason ?? "Can't build here", !ok);
+      return;
+    }
+    if (t.id === 'disaster') {
+      const D = BALANCE.disasters;
+      const r = t.disaster === 'flood' ? D.flood.radius : t.disaster === 'earthquake' ? D.earthquake.maxRadius : t.disaster === 'riot' ? D.riot.radius
+        : t.disaster === 'ufo' ? D.ufo.radius : t.disaster === 'tornado' ? D.tornado.radius + 1 : 0;
+      tile(p.x, p.y, 0xff5030, 0.45);
+      if (r) this.drawRing(g, p.x + 0.5, p.y + 0.5, r, 0xff6040);
+      const names: Record<string, string> = { fire: 'Start a fire', flood: 'Flood the shore', tornado: 'Touch down a tornado', earthquake: 'Earthquake epicenter', riot: 'Start a riot', ufo: 'Send in the UFO' };
+      info(`${names[t.disaster]} here (click) · Esc to cancel`);
+      return;
+    }
+    if (t.id === 'dispatch') {
+      const r = t.unit === 'fire' ? BALANCE.disasters.fire.unitRadius : BALANCE.disasters.riot.unitRadius;
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) tile(p.x + dx, p.y + dy, t.unit === 'fire' ? 0xff7040 : 0x5080ff, dx || dy ? 0.15 : 0.4);
+      const st = this.lastStats;
+      const avail = st?.unitsAvailable[t.unit] ?? 0;
+      const out = st?.disasters.units.filter((u) => u.kind === t.unit).length ?? 0;
+      info(avail ? `Send a ${t.unit === 'fire' ? 'fire engine' : 'police car'} here (${out} of ${avail} out${out >= avail ? '; the first one moves' : ''})` : `Build a ${t.unit} station first`, !avail);
+      return;
+    }
     if (t.id === 'civic') {
       const spec = BALANCE.civic[t.civic];
       const st = this.lastStats;
       const plan = planCivic(m, t.civic, p.x, p.y, st?.year ?? 0, st?.difficulty === 'sandbox');
       for (const pt of plan.tiles) tile(pt.x, pt.y, pt.ok && plan.ok ? good : bad);
-      if (spec?.radius && plan.tiles.length) {
-        // Coverage ring (approximate, on the ground plane).
-        const n = m.n;
-        const cxw = p.x + spec.size / 2, cyw = p.y + spec.size / 2;
-        const pts: number[] = [];
-        for (let i = 0; i <= 48; i++) {
-          const a = (i / 48) * Math.PI * 2;
-          const wx = cxw + Math.cos(a) * spec.radius, wy = cyw + Math.sin(a) * spec.radius;
-          const tx = Math.max(0, Math.min(n - 1, Math.floor(wx))), ty = Math.max(0, Math.min(n - 1, Math.floor(wy)));
-          const [cu, cv] = cornerToView(wx, wy, this.camera.rotation, n);
-          const c = tileCorners(m, tx, ty);
-          pts.push(isoX(cu, cv), isoY(cu, cv, Math.max(m.waterLevel, Math.min(c[0], c[1], c[2], c[3]))));
-        }
-        g.poly(pts, false).stroke({ color: 0xffffff, width: 2 / this.camera.zoom, alpha: 0.6 });
-      }
+      if (spec?.radius && plan.tiles.length) this.drawRing(g, p.x + spec.size / 2, p.y + spec.size / 2, spec.radius); // coverage
       const lvl = plan.levelCost ? ` (incl. $${plan.levelCost.toLocaleString()} leveling)` : '';
       const notes = plan.ok && spec ? this.siteNotes(t.civic, p.x, p.y, spec.size) : '';
       info(plan.ok && spec ? `${spec.name}: $${plan.cost.toLocaleString()}${lvl} · upkeep $${spec.upkeep.toLocaleString()}/yr${notes}` : plan.reason ?? "Can't build here", !plan.ok);
@@ -582,7 +698,7 @@ export class Game {
       if (plan.ok) info(`Bulldoze${under ? ' pipes/tunnels' : ''} $${(plan.cost + penalty).toLocaleString()}${penalty ? ` (includes $${penalty.toLocaleString()} for breaking the ${deals.map((d) => d.name).join(', ')} contract)` : ''}`, penalty > 0);
       return;
     }
-    const rect = d && d.kind !== 'pan' && d.kind !== 'brush' ? d : { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+    const rect = d && d.kind !== 'pan' && d.kind !== 'brush' && d.kind !== 'click' ? d : { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
     if (t.id === 'zone' || t.id === 'dezone') {
       const { x0, y0, x1, y1 } = rect;
       const color = t.id === 'dezone' ? 0xff9040 : t.zone.kind === 'res' ? 0x5cc860 : t.zone.kind === 'com' ? 0x508ce6 : 0xecc440;
@@ -693,6 +809,23 @@ export class Game {
     return notes.length ? `\n${notes.join('\n')}` : '';
   }
 
+  /** A circle on the ground (coverage, effect radius) around world point (cx, cy). */
+  private drawRing(g: Graphics, cx: number, cy: number, radius: number, color = 0xffffff): void {
+    const m = this.view;
+    if (!m) return;
+    const n = m.n;
+    const pts: number[] = [];
+    for (let i = 0; i <= 48; i++) {
+      const a = (i / 48) * Math.PI * 2;
+      const wx = cx + Math.cos(a) * radius, wy = cy + Math.sin(a) * radius;
+      const tx = Math.max(0, Math.min(n - 1, Math.floor(wx))), ty = Math.max(0, Math.min(n - 1, Math.floor(wy)));
+      const [cu, cv] = cornerToView(wx, wy, this.camera.rotation, n);
+      const c = tileCorners(m, tx, ty);
+      pts.push(isoX(cu, cv), isoY(cu, cv, Math.max(m.waterLevel, Math.min(c[0], c[1], c[2], c[3]))));
+    }
+    g.poly(pts, false).stroke({ color, width: 2 / this.camera.zoom, alpha: 0.6 });
+  }
+
   // -------------------------------------------------------------- controls
 
   rotate(dir: number): void {
@@ -701,6 +834,7 @@ export class Game {
     this.camera.rotation = ((this.camera.rotation + dir + 4) & 3) as Rotation;
     rotationSig.value = this.camera.rotation;
     this.world.build(this.camera.rotation);
+    this.fx?.rebuild();
     this.world.setUnderground(undergroundSig.value);
     if (center) this.centerOn(center.x, center.y);
     this.previewDirty = true;
@@ -812,6 +946,26 @@ export function setTool(id: import('../ui/state').ToolId): void {
   if (id === 'pipe' || id === 'subway') active?.setUnderground(true);
   else if (id !== 'bulldoze' && id !== 'query' && id !== 'pan' && undergroundSig.value) active?.setUnderground(false);
   active?.previewDirtyMark();
+  active?.updateCursor();
+}
+
+/** The sound a player action makes (if any). */
+function commandSound(cmd: Command, ok: boolean, cost: number): SfxName | null {
+  if (!ok) return cmd.type === 'terraform' || cmd.type === 'trees' ? null : 'error';
+  switch (cmd.type) {
+    case 'road': case 'rail': return cost ? 'road' : null;
+    case 'zone': case 'dezone': return cost || cmd.type === 'dezone' ? 'zone' : null;
+    case 'bulldoze': return cost ? 'bulldoze' : null;
+    case 'civic': case 'plant': case 'placeBusiness': case 'plop': return 'build';
+    case 'reward': return 'fanfare';
+    case 'dispatch': return 'siren';
+    case 'recallUnits': case 'setDisasters': return 'click';
+    case 'powerLine': case 'underground': case 'onramp': return cost ? 'place' : null;
+    case 'borrow': case 'acceptDeal': return 'money';
+    case 'ordinance': case 'petition': case 'business': case 'chooseReward': return 'zone';
+    case 'foundCity': return 'fanfare';
+    default: return null;
+  }
 }
 
 export function describeKind(kind: string): string {

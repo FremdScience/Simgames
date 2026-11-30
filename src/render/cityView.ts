@@ -22,6 +22,9 @@ export class CityView implements MapLayers {
   oneway: Uint8Array;
   traffic: Uint8Array;
   watered: Uint8Array;
+  rubble: Uint8Array;
+  fire: Uint8Array;
+  flood: Uint8Array;
   bldg: Uint32Array;
   buildings = new Map<number, Building>();
 
@@ -41,6 +44,9 @@ export class CityView implements MapLayers {
     this.oneway = w.oneway;
     this.traffic = w.traffic;
     this.watered = w.watered;
+    this.rubble = w.rubble;
+    this.fire = w.fire;
+    this.flood = w.flood;
     this.bldg = w.bldg;
     for (const b of w.buildings) this.buildings.set(b.id, b);
   }
@@ -78,6 +84,9 @@ export class CityView implements MapLayers {
       this.highway[ti] = d.highway[i];
       this.onramp[ti] = d.onramp[i];
       this.oneway[ti] = d.oneway[i];
+      this.rubble[ti] = d.rubble[i];
+      this.fire[ti] = d.fire[i];
+      this.flood[ti] = d.flood[i];
       this.bldg[ti] = d.bldg[i];
       touch(ti % n, Math.floor(ti / n));
     }

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { PlantKind, RoadKind, SpeedName } from '../../config/balance';
+import type { DisasterKind, PlantKind, RoadKind, SpeedName } from '../../config/balance';
 import { BALANCE } from '../../config/balance';
 import { active, describeKind, setTool } from '../../game/game';
 import { MONTH_NAMES } from '../../sim/state';
@@ -10,6 +10,8 @@ import {
   undergroundSig, zoomLevel,
 } from '../state';
 import { DATA_MAPS } from '../../render/overlays';
+import { saveSettings } from '../../game/settings';
+import { rewardLock, rewardNeeds } from '../../sim/rewards';
 
 export function Hud() {
   return (
@@ -77,6 +79,12 @@ function TopBar() {
             onClick={() => active?.setSpeed(sp)}>{label}</button>
         ))}
       </div>
+      {(settings.value.music || settings.value.sfx || settings.value.ambient) && (
+        <button class="btn small" title={settings.value.muted ? 'Sound is muted (click to unmute)' : 'Mute all sound'}
+          onClick={() => { const next = { ...settings.value, muted: !settings.value.muted }; settings.value = next; saveSettings(next); }}>
+          {settings.value.muted ? '🔇' : '🔊'}
+        </button>
+      )}
       <button class="btn small" title="Save (slots or file)" onClick={() => (dialog.value = 'save')}>💾 Save</button>
     </div>
   );
@@ -116,7 +124,7 @@ function GoalPanel() {
   if (g.type === 'population') label = `Reach ${g.target.toLocaleString()} citizens`;
   else if (g.type === 'treasury') label = `Treasury of ${money(g.target)} (net of loans)`;
   else if (g.type === 'approval') label = `${g.target}% approval for ${BALANCE.goals.approvalYears} years`;
-  else label = 'Build the landmark';
+  else label = `Build the ${BALANCE.rewards[g.landmark ?? '']?.name ?? 'landmark'}`;
   const left = g.deadlineYear ? g.deadlineYear - s.year : null;
   const pct = h ? Math.round(h.progress * 100) : 0;
   const check = (ok: boolean, text: string, find?: 'power' | 'water') => (
@@ -233,6 +241,18 @@ function Toolbar() {
           </div>
         );
       })}
+      <div style={{ position: 'relative' }}>
+        <button class={`btn tool ${t.id === 'reward' ? 'active' : ''}`} title={terraform ? 'Rewards and landmarks (found the city first)' : 'Rewards, landmarks and arcologies'} disabled={terraform} onClick={() => setFly('rewards')}>
+          <Icons.rewards />{rewardsWaiting() > 0 && <span class="badge tool-badge">{rewardsWaiting()}</span>}
+        </button>
+        {fly === 'rewards' && <RewardsFlyout onPick={(id) => pick(id)} />}
+      </div>
+      <div style={{ position: 'relative' }}>
+        <button class={`btn tool ${t.id === 'disaster' || t.id === 'dispatch' ? 'active' : ''} ${s && s.disasters.active.length ? 'alarm' : ''}`} title={terraform ? 'Emergencies and disasters (found the city first)' : 'Emergencies and disasters'} disabled={terraform} onClick={() => setFly('disasters')}>
+          <Icons.emergency />{s && s.disasters.active.length > 0 && <span class="badge tool-badge">{s.disasters.active.length}</span>}
+        </button>
+        {fly === 'disasters' && <EmergencyFlyout onPick={(id) => pick(id)} />}
+      </div>
       {sandbox && (
         <div style={{ position: 'relative' }}>
           <button class={`btn tool ${t.id === 'plop' ? 'active' : ''}`} title="Place any building (Sandbox)" disabled={terraform} onClick={() => setFly('plop')}><Icons.plop /></button>
@@ -437,6 +457,113 @@ function PowerFlyout(props: { onPick: (id: ToolId) => void }) {
   );
 }
 
+/** Reward buildings citizens have offered that aren't placed yet. */
+function rewardsWaiting(): number {
+  const s = stats.value;
+  if (!s) return 0;
+  return s.rewards.unlocked.filter((k) => !s.built.includes(k)).length;
+}
+
+const REWARD_GROUPS = [
+  ['reward', 'Rewards', 'Gifts from grateful citizens, free to place. They arrive as the city grows and the mayor is liked.'],
+  ['landmark', 'Landmarks', 'Famous-style wonders you can buy at any time. They lift nearby land value and approval.'],
+  ['arcology', 'Arcologies', 'Self-contained mega-structures for tens of thousands of residents. They need power and water and fill up over a few years.'],
+] as const;
+
+function RewardsFlyout(props: { onPick: (id: ToolId) => void }) {
+  const t = tool.value;
+  const s = stats.value;
+  if (!s) return null;
+  const ctx = { sandbox: s.difficulty === 'sandbox', unlocked: s.rewards.unlocked, built: s.built, year: s.year, population: s.population };
+  const pickReward = (k: string) => { tool.value = { ...tool.value, reward: k }; props.onPick('reward'); };
+  return (
+    <div class="panel flyout tall-flyout" style={{ width: 470 }}>
+      {REWARD_GROUPS.map(([group, title, tip]) => (
+        <>
+          <h4 style={{ marginTop: group === 'reward' ? 0 : 8 }}>{title}</h4>
+          <div class="plant-list">
+            {Object.entries(BALANCE.rewards).filter(([, r]) => r.group === group).map(([k, r]) => {
+              const lock = rewardLock(ctx, k);
+              const built = s.built.includes(k);
+              const note = built ? '✔ built' : lock === 'Not offered yet.' ? `🔒 needs ${rewardNeeds(r)}` : lock ? `🔒 ${lock.replace(/\.$/, '')}`
+                : r.cost ? `$${r.cost.toLocaleString()}${r.upkeep ? ` · $${r.upkeep.toLocaleString()}/yr` : ''}` : `free${r.upkeep ? ` · $${r.upkeep.toLocaleString()}/yr` : ''}`;
+              const extra = r.group === 'arcology' ? ` Houses up to ${(r.residents ?? 0).toLocaleString()} people and ${(r.jobs ?? 0).toLocaleString()} jobs.` : '';
+              return (
+                <button class={`btn small plant ${t.id === 'reward' && t.reward === k ? 'active' : ''}`} disabled={!!lock} title={`${r.blurb}${extra}${r.needsWater ? ' Must touch water.' : ''}`} onClick={() => pickReward(k)}>
+                  <span>{r.name} <span class="muted">({r.size}×{r.size})</span></span>
+                  <span class="muted">{note}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p class="muted" style={{ fontSize: 11, margin: '4px 0 0' }}>{tip}</p>
+        </>
+      ))}
+    </div>
+  );
+}
+
+const DISASTER_LIST: [DisasterKind, string, string][] = [
+  ['fire', '🔥 Fire', 'Click a building or trees to set them alight.'],
+  ['flood', '🌊 Flood', 'Click near a river, lake or coast.'],
+  ['tornado', '🌪 Tornado', 'Click where it should touch down.'],
+  ['earthquake', '🌋 Earthquake', 'Click the epicenter.'],
+  ['riot', '✊ Riot', 'Click where the crowd gathers.'],
+  ['ufo', '🛸 UFO attack', 'Click where it arrives.'],
+];
+
+function EmergencyFlyout(props: { onPick: (id: ToolId) => void }) {
+  const t = tool.value;
+  const s = stats.value;
+  if (!s) return null;
+  const D = s.disasters;
+  const out = (k: 'fire' | 'police') => D.units.filter((u) => u.kind === k).length;
+  const pickUnit = (unit: 'fire' | 'police') => { tool.value = { ...tool.value, unit }; props.onPick('dispatch'); };
+  const pickDisaster = (disaster: DisasterKind) => { tool.value = { ...tool.value, disaster }; props.onPick('disaster'); };
+  const sandbox = s.difficulty === 'sandbox';
+  return (
+    <div class="panel flyout" style={{ top: 0, width: 380 }}>
+      <h4>Emergency response</h4>
+      {D.active.length > 0 ? (
+        <div class="emergency-list">
+          {D.active.map((d) => (
+            <div class="emergency-row">
+              <span>{DISASTER_LIST.find(([k]) => k === d.kind)?.[1] ?? d.kind}</span>
+              <a class="find" onClick={() => active?.centerOn(d.x, d.y)}>Go to</a>
+            </div>
+          ))}
+          {s.city.burning > 0 && <div class="muted" style={{ fontSize: 11 }}>{s.city.burning} tile{s.city.burning === 1 ? '' : 's'} burning</div>}
+        </div>
+      ) : <p class="muted" style={{ fontSize: 11, margin: '0 0 4px' }}>All quiet.{s.city.rubble ? ` ${s.city.rubble} tiles of rubble still need bulldozing.` : ''}</p>}
+      <div class="plant-list">
+        <button class={`btn small plant ${t.id === 'dispatch' && t.unit === 'fire' ? 'active' : ''}`} disabled={s.unitsAvailable.fire === 0}
+          title="Click the map to send a fire engine there. It puts out fires within 2 tiles." onClick={() => pickUnit('fire')}>
+          <span>🚒 Send fire engine</span><span class="muted">{s.unitsAvailable.fire ? `${out('fire')} of ${s.unitsAvailable.fire} out` : 'build a fire station'}</span>
+        </button>
+        <button class={`btn small plant ${t.id === 'dispatch' && t.unit === 'police' ? 'active' : ''}`} disabled={s.unitsAvailable.police === 0}
+          title="Click the map to send a police car there. It can break up riots within 3 tiles." onClick={() => pickUnit('police')}>
+          <span>🚓 Send police</span><span class="muted">{s.unitsAvailable.police ? `${out('police')} of ${s.unitsAvailable.police} out` : 'build a police station'}</span>
+        </button>
+        {D.units.length > 0 && <button class="btn small" onClick={() => active?.command({ type: 'recallUnits' })}>Recall all units</button>}
+      </div>
+      <h4 style={{ marginTop: 8 }}>Disasters</h4>
+      <label class="check-row" title={sandbox ? 'Random disasters never strike in Sandbox; you can still start them below.' : 'Fires, floods, storms and stranger things now and then.'}>
+        <input type="checkbox" disabled={sandbox} checked={s.randomDisasters && !sandbox} onChange={(e) => active?.command({ type: 'setDisasters', on: e.currentTarget.checked })} />
+        Random disasters{sandbox ? ' (off in Sandbox)' : ''}
+      </label>
+      <div class="disaster-grid">
+        {DISASTER_LIST.map(([k, label, how]) => (
+          <div class="disaster-cell">
+            <button class={`btn small ${t.id === 'disaster' && t.disaster === k ? 'active' : ''}`} title={`${how} Riots also break out on their own when approval is very low or crime is high.`} onClick={() => pickDisaster(k)}>{label}</button>
+            <button class="btn small dice" title="Somewhere random" onClick={() => { active?.command({ type: 'disaster', kind: k }); flyout.value = null; }}>🎲</button>
+          </div>
+        ))}
+      </div>
+      <p class="muted" style={{ fontSize: 11, margin: '6px 0 0' }}>Fire stations nearby put fires out; police stations calm riots. Destroyed buildings leave rubble: bulldoze it so the city can rebuild.</p>
+    </div>
+  );
+}
+
 const PLOP_SIZES: Record<string, number[]> = BALANCE.zones.sizes;
 
 function PlopFlyout(props: { onPick: (close: boolean) => void }) {
@@ -480,7 +607,7 @@ function TerraformBanner() {
 }
 
 /** Base scroll speed of the news ticker (pixels per second); it speeds up when messages queue. */
-const TICKER_SPEED = 110;
+const TICKER_SPEED = 75;
 /** If more than this many messages are waiting, the oldest are skipped (they stay in the log). */
 const TICKER_MAX_QUEUE = 5;
 
@@ -519,7 +646,7 @@ function Ticker() {
     if (!current || !box || !text) return;
     const W = box.clientWidth, w = text.scrollWidth;
     const waiting = messages.value.filter((m) => m.id > shownId.current).length;
-    const speed = TICKER_SPEED * (1 + Math.min(waiting, TICKER_MAX_QUEUE) * 0.45);
+    const speed = TICKER_SPEED * (settings.value.tickerSpeed ?? 1) * (1 + Math.min(waiting, TICKER_MAX_QUEUE) * 0.25);
     const a = text.animate(
       [{ transform: `translateX(${W}px)` }, { transform: `translateX(${-w - 10}px)` }],
       { duration: ((W + w + 10) / speed) * 1000, easing: 'linear' },

@@ -8,6 +8,7 @@ import type { CitySummary } from '../shared/protocol';
 import type { GoalHealth, LoseReason } from '../shared/types';
 import type { SimCtx } from './ctx';
 import { loansMaxed } from './economy';
+import { landmarkProgress } from './rewards';
 import { type CityState, dateOf, reportIncome, reportUpkeep } from './state';
 
 const G = BALANCE.goals;
@@ -21,6 +22,7 @@ export function goalProgress(state: CityState): number {
       return (state.funds - debt) / Math.max(1, g.target);
     }
     case 'approval': return state.goal.approvalMonths / (G.approvalYears * 12);
+    case 'landmark': return landmarkProgress(state, g.landmark);
     default: return 0;
   }
 }
@@ -42,7 +44,7 @@ function powerOk(state: CityState): boolean {
 
 export function goalHealth(state: CityState): GoalHealth | null {
   const g = state.meta.goal;
-  if (g.type === 'none' || g.type === 'landmark' || state.meta.difficulty === 'sandbox' || state.goal.keepPlaying) return null;
+  if (g.type === 'none' || state.meta.difficulty === 'sandbox' || state.goal.keepPlaying) return null;
   const progress = goalProgress(state);
   const popOk = g.type !== 'treasury' || state.stats.population >= G.treasuryMinPopulation;
   return {
@@ -92,7 +94,7 @@ export function monthlyGoals(ctx: SimCtx): void {
   const sandbox = s.meta.difficulty === 'sandbox';
   const g = s.meta.goal;
   if (s.goal.boostMonths > 0) s.goal.boostMonths--;
-  const goalActive = !sandbox && !s.goal.keepPlaying && g.type !== 'none' && g.type !== 'landmark';
+  const goalActive = !sandbox && !s.goal.keepPlaying && g.type !== 'none';
   if (goalActive) {
     const incomeOk = incomeCoversCosts(s);
     const pOk = powerOk(s);

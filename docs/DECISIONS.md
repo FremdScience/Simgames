@@ -171,3 +171,46 @@ Where SC3000 was unclear, these choices aim for the most fun and readable game:
   The "city is growing" bonus now scales smoothly with the growth rate instead of switching on and off.
 - **News**: at most one story a month: population milestones first, then "firsts" (first school, stadium, airport...),
   then city conditions (each topic at most once a year), then original local-color filler.
+
+## v0.4.2
+
+- **Zoning over power lines** replaces a line that stands alone on a tile. Zoned land already conducts power in
+  SimBuilder, so the grid stays connected through the new zone and no re-wiring is needed. Lines on road or rail
+  crossings are left alone. Undo restores the line.
+- **Plant and pump capacity**: the query shows "In use: X of Y (Z%) · N spare". A plant's share of the load is its
+  share of its grid's supply (grids share load evenly by output), and the whole grid's totals are shown when more
+  than one source feeds it. Overloaded grids or pipe networks are flagged as a problem with a fix.
+
+## Phase 5 (rewards, landmarks, arcologies, disasters)
+
+- **Three kinds of special buildings.** *Rewards* are gifts: citizens offer them at population, approval and
+  education thresholds, they are free, and one of each can stand. *Landmarks* are original famous-style wonders the
+  player can buy at any time (one of each). *Arcologies* unlock by year (2000, 2025, 2050, 2075) and population, cost
+  a fortune, and fill slowly; their residents and jobs count in the census and pay taxes. All of them lift land value
+  around them (through the parks field) and add a small approval bonus. Names and art are original.
+- **Landmark goal**: met once the chosen building stands, then the usual healthy streak applies. Only buildings that
+  take real effort are offered (big rewards and arcologies); buyable landmarks would be too easy.
+- **Disasters are fun, not punishing.** Fires spread slowly enough (8% a day to each neighbor, 12 days to burn down,
+  4% a day chance to die out on their own) that a fire station nearby or one fire engine usually saves the block;
+  without fire cover a fire can take out a few dozen tiles. Roads and water are firebreaks. Floods only reach ground
+  at most one level above the water and drain in about a month. Tornadoes last ten days; earthquakes are instant.
+- **Riots** are the one disaster that grows out of play: when approval is under 25% or crime over 90 in a city of
+  3,000+, a riot may break out even with random disasters off. Police stations shorten riots; a police car can end one.
+- **Random disasters**: at most one every two years, only after five years and 2,000 residents, and on
+  average about one every 10–15 years. On by default except in Sandbox (where they never strike), and switchable in the siren menu. Old saves
+  start their two-year quiet period on load.
+- **UFOs head for the city.** Over open land the saucer flies straight for the nearest building, then wanders and zaps.
+- **Emergency units** are a simple, readable model: each fire or police station gives one unit (headquarters two);
+  a unit works on everything within 2 (fire) or 3 (police) tiles. Sending more units than you have moves the oldest.
+  Units go home by themselves when the fires or riots are over.
+- **Rubble** blocks growth and building until bulldozed (cheap). Earthquake damage to roads leaves rubble too.
+- **Effects are drawn over the city.** Flames, smoke, the tornado, the UFO and crowds sit in one layer above
+  buildings rather than being depth-sorted into them; it reads clearly and avoids flames hiding inside tall buildings.
+  Flood water is drawn on the ground under buildings. Earthquakes shake the camera for a moment.
+- **Buildings that use no electricity** (parks, landmarks, rewards) never count as blacked out, even when nothing
+  connects them to the grid.
+- **Opera house roof** is champagne bronze so its sweeping wave roof reads as its own design rather than echoing a
+  real opera house.
+- **Sound** (generative jazz, effects, ambience) is synthesized with Web Audio, off by default, and created only after
+  the first click or key press, as browsers require.
+

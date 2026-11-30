@@ -7,10 +7,22 @@ export interface GlobalSettings {
   showFps: boolean;
   /** Keyboard / edge scroll speed multiplier (0.5..2.5). */
   scrollSpeed: number;
+  /** News ticker speed multiplier (0.5..2). */
+  tickerSpeed: number;
+  /** Audio (all off by default). */
+  music: boolean;
+  musicVolume: number;
+  sfx: boolean;
+  sfxVolume: number;
+  ambient: boolean;
+  muted: boolean;
 }
 
 const KEY = 'simbuilder.settings.v1';
-const DEFAULTS: GlobalSettings = { quality: 'high', edgeScroll: false, showFps: false, scrollSpeed: 1 };
+const DEFAULTS: GlobalSettings = {
+  quality: 'high', edgeScroll: false, showFps: false, scrollSpeed: 1, tickerSpeed: 1,
+  music: false, musicVolume: 0.6, sfx: false, sfxVolume: 0.7, ambient: false, muted: false,
+};
 
 export function loadSettings(): GlobalSettings {
   try {

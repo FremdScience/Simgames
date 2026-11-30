@@ -24,6 +24,8 @@ export interface SimCtx {
   /** Notify the renderer that a building's fields changed. */
   simUpdateBuilding(b: Building): void;
   simSetTree(ti: number, v: number): void;
+  /** Simulation-made change to one tile of a layer (disasters: rubble, fire, flood, broken networks). */
+  simSetTile(layer: 'rubble' | 'fire' | 'flood' | 'trees' | 'power' | 'transport' | 'pipes' | 'rail', ti: number, v: number): void;
   message(kind: GameMessage['kind'], text: string): void;
   event(e: GameEvent): void;
 }

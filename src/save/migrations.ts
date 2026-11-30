@@ -10,7 +10,7 @@ import { defaultPolicy } from '../sim/state';
 import { BALANCE } from '../config/balance';
 import { decodeTA, encodeTA } from './codec';
 
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 export type Migration = (save: any) => any;
 
@@ -95,6 +95,21 @@ export const MIGRATIONS: Record<number, Migration> = {
     for (const r of [s.report, s.lastReport]) {
       for (const k of ['ordinances', 'ordinanceIncome', 'deals', 'dealIncome', 'businessIncome']) r[k] = r[k] ?? 0;
     }
+    return save;
+  },
+  /**
+   * v4 (Phase 4) -> v5 (Phase 5): rubble, fire and flood layers, disasters, emergency units,
+   * reward unlocks, landmark upkeep. Random disasters start switched on (off in Sandbox).
+   */
+  4: (save) => {
+    const s = save.state;
+    const n: number = s.n;
+    for (const l of ['rubble', 'fire', 'flood']) s[l] = encodeTA(new Uint8Array(n * n));
+    s.disasters = { active: [], units: [], nextId: 1, lastDay: s.day ?? 0 };
+    s.rewards = { unlocked: [] };
+    s.settings.disasters = s.meta.difficulty !== 'sandbox';
+    for (const r of [s.report, s.lastReport]) r.landmarks = r.landmarks ?? 0;
+    Object.assign(s.stats, { burning: 0, flooded: 0, rubble: 0 });
     return save;
   },
 };

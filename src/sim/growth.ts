@@ -69,7 +69,7 @@ function footprintOk(s: CityState, ctx: SimCtx, x: number, y: number, size: numb
   for (let dy = 0; dy < size; dy++) {
     for (let dx = 0; dx < size; dx++) {
       const ti = (y + dy) * n + x + dx;
-      if (s.zones[ti] !== code || s.transport[ti] || s.power[ti] || s.rail[ti] || s.highway[ti]) return false;
+      if (s.zones[ti] !== code || s.transport[ti] || s.power[ti] || s.rail[ti] || s.highway[ti] || s.rubble[ti]) return false;
       if (s.bldg[ti] && !(allowIds && allowIds.has(s.bldg[ti]))) return false;
       if (isWaterTile(s, x + dx, y + dy)) return false;
       const c = tileCorners(s, x + dx, y + dy);

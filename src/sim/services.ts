@@ -57,9 +57,13 @@ export interface WaterResult {
   treated: number;
   /** Neighbor water deals that went through (deal id -> delivered). */
   dealDelivered: Map<number, boolean>;
+  /** The pipe network each water facility feeds (building id -> network totals). */
+  nets: Map<number, { own: number; supply: number; demand: number }>;
 }
 
 export function buildingWaterUse(b: Building): number {
+  const rs = b.zone === 'civic' ? BALANCE.rewards[b.kind] : undefined;
+  if (rs) return rs.group === 'arcology' ? (rs.water ?? 0) * (0.3 + 0.7 * b.occupancy) : 0;
   if (b.zone === 'civic' || b.abandoned || b.stage < STAGES) return 0;
   return b.size * b.size * SV.waterUse[b.density] * (0.4 + 0.6 * b.occupancy);
 }
@@ -119,6 +123,7 @@ export function computeWater(state: CityState): WaterResult {
     supplyByComp.push(0);
     compId++;
   }
+  const ownCap = new Map<number, number>();
   for (const { b, spec } of facilities) {
     const c = comp[b.y * n + b.x];
     if (!b.powered) continue; // pumps and plants need electricity
@@ -126,6 +131,7 @@ export function computeWater(state: CityState): WaterResult {
     let cap = (spec.capacity ?? 0) * fund;
     if (b.kind === 'water-pump' && touchesWater(state, b.x, b.y, b.size)) cap *= 2;
     supplyByComp[c] += cap;
+    ownCap.set(b.id, cap);
   }
   // Purchased water enters the network at the edge.
   const dealDelivered = new Map<number, boolean>();
@@ -198,6 +204,13 @@ export function computeWater(state: CityState): WaterResult {
   const left = supplyByComp.slice();
   const watered = new Uint8Array(N);
   let dry = 0;
+  const demandByComp = supplyByComp.map(() => 0);
+  for (const { use, c } of consumers) if (c >= 0 && use > 0) demandByComp[c] += use;
+  const nets = new Map<number, { own: number; supply: number; demand: number }>();
+  for (const { b, spec } of facilities) {
+    const c = comp[b.y * n + b.x];
+    if (spec.category === 'water' && c >= 0) nets.set(b.id, { own: ownCap.get(b.id) ?? 0, supply: supplyByComp[c], demand: demandByComp[c] });
+  }
   for (const { b, use, c } of consumers) {
     let ok = c >= 0 && (use === 0 || left[c] >= use);
     if (ok && use > 0) left[c] -= use;
@@ -214,7 +227,7 @@ export function computeWater(state: CityState): WaterResult {
     if (ok) { left[c] -= d.amount; demand += d.amount; }
     dealDelivered.set(d.id, ok);
   }
-  return { watered, supply: Math.round(supplyByComp.reduce((a, v) => a + v, 0)), demand: Math.round(demand), dry, treated, dealDelivered };
+  return { watered, supply: Math.round(supplyByComp.reduce((a, v) => a + v, 0)), demand: Math.round(demand), dry, treated, dealDelivered, nets };
 }
 
 // ------------------------------------------------------------------ garbage
@@ -228,6 +241,8 @@ export interface GarbageResult {
 }
 
 export function buildingGarbage(b: Building): number {
+  const rs = b.zone === 'civic' ? BALANCE.rewards[b.kind] : undefined;
+  if (rs) return rs.group === 'arcology' ? (rs.residents ?? 0) * 0.004 * b.occupancy : 0; // arcologies recycle most of their waste
   if (b.zone === 'civic' || b.abandoned || b.stage < STAGES) return 0;
   return b.size * b.size * SV.garbage[b.density] * (0.3 + 0.7 * b.occupancy);
 }
@@ -343,6 +358,11 @@ export function computeCoverage(state: CityState): CoverageMaps {
       case 'landfill': stamp(m.nuisance, n, cx, cy, 7, 0.9, 'max'); break;
       default: break;
     }
+  }
+  // Reward buildings and landmarks lift the land around them.
+  for (const b of state.buildings.values()) {
+    const rs = b.zone === 'civic' ? BALANCE.rewards[b.kind] : undefined;
+    if (rs?.landValue) stamp(m.parks, n, b.x + b.size / 2, b.y + b.size / 2, (rs.radius ?? 6) + b.size / 2, rs.landValue, 'add');
   }
   // Business deals that make bad neighbors (prison, toxic dump, test range).
   for (const b of state.buildings.values()) {

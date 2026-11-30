@@ -94,6 +94,11 @@ export function adviseFor(id: AdvisorId, s: HudStats): Advice[] {
       break;
     }
     case 'safety': {
+      const fires = s.disasters.active.some((d) => d.kind === 'fire') || c.burning > 0;
+      if (fires && s.unitsAvailable.fire > 0 && !s.disasters.units.some((u) => u.kind === 'fire')) out.push({ level: 2, text: `${c.burning} tile${c.burning === 1 ? ' is' : 's are'} burning! Send a fire engine from the Emergency menu.` });
+      else if (fires && s.unitsAvailable.fire === 0) out.push({ level: 2, text: 'Fire is spreading and we have no fire station to fight it.', action: { kind: 'build', civic: 'fire' }, actionLabel: 'Fire station' });
+      if (s.disasters.active.some((d) => d.kind === 'riot')) out.push({ level: 2, text: s.unitsAvailable.police ? 'Rioters are on the streets. Send police from the Emergency menu.' : 'Rioters are on the streets and we have no police to send.' });
+      if (c.rubble > 0) out.push({ level: 1, text: `${c.rubble} tile${c.rubble === 1 ? '' : 's'} of rubble block rebuilding. Bulldoze them so the city can grow back.` });
       if (c.crime > 70) out.push({ level: 2, text: `Crime is high (${c.crime}). More police stations, please.`, action: { kind: 'dataMap', map: 'police' }, actionLabel: 'Police coverage' });
       else if (c.crime > 45) out.push({ level: 1, text: `Crime is creeping up (${c.crime}). Check where police can't reach.`, action: { kind: 'dataMap', map: 'crime' }, actionLabel: 'Crime map' });
       if (c.inmates > c.jailCapacity && c.inmates > 60) out.push({ level: 1, text: `Our cells are full (${c.inmates}/${c.jailCapacity}). A jail lets the police keep criminals off the street.`, action: { kind: 'build', civic: 'jail' }, actionLabel: 'Jail' });

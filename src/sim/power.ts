@@ -7,6 +7,7 @@
 import { BALANCE } from '../config/balance';
 import type { Building } from '../shared/types';
 import { cityModifiers } from './policy';
+import { rewardSpec } from './rewards';
 import { civicNeedsPower, civicSpec, fundingFactor } from './services';
 import type { CityState } from './state';
 
@@ -17,6 +18,8 @@ export interface PowerResult {
   unpoweredBuildings: number;
   /** Neighbor power deals that went through (deal id -> delivered). */
   dealDelivered: Map<number, boolean>;
+  /** The grid each generator feeds (generator building id -> grid totals, MW). */
+  grids: Map<number, { own: number; supply: number; demand: number }>;
 }
 
 const DPY = BALANCE.time.daysPerMonth * BALANCE.time.monthsPerYear;
@@ -48,6 +51,8 @@ function isGenerator(b: Building): boolean {
 export function buildingPowerUse(b: Building): number {
   if (b.plant || b.abandoned) return 0;
   if (b.zone === 'civic') {
+    const rs = rewardSpec(b);
+    if (rs) return rs.group === 'arcology' ? (rs.power ?? 0) * (0.2 + 0.8 * b.occupancy) : 0;
     const spec = civicSpec(b);
     if (!spec || !civicNeedsPower(spec)) return 0;
     return b.size * b.size * BALANCE.services.civicPowerPerTile;
@@ -90,6 +95,7 @@ export function computePower(state: CityState): PowerResult {
   const neighbors = state.policy?.neighbors ?? [];
   const pending = (state.policy?.deals ?? []).filter((d) => d.type === 'buyPower' || d.type === 'sellPower');
   const dealDelivered = new Map<number, boolean>();
+  const grids = new Map<number, { own: number; supply: number; demand: number }>();
   for (let start = 0; start < N; start++) {
     if (comp[start] !== -1 || !conductive(start)) continue;
     // Label one grid.
@@ -141,6 +147,10 @@ export function computePower(state: CityState): PowerResult {
     }
     supplyTotal += supply;
     demandTotal += demand;
+    for (const id of ids) {
+      const b = buildings.get(id);
+      if (b && isGenerator(b)) grids.set(id, { own: b.plant ? plantOutput(state, b) : generatorOutput(state, b), supply, demand });
+    }
     const setBuilding = (b: Building, on: boolean) => {
       b.powered = on;
       if (on) for (let dy = 0; dy < b.size; dy++) for (let dx = 0; dx < b.size; dx++) powered[(b.y + dy) * n + b.x + dx] = 1;
@@ -183,5 +193,7 @@ export function computePower(state: CityState): PowerResult {
     compId++;
   }
   for (const d of state.policy?.deals ?? []) if ((d.type === 'buyPower' || d.type === 'sellPower') && !dealDelivered.has(d.id)) dealDelivered.set(d.id, false);
-  return { powered, supply: Math.round(supplyTotal), demand: Math.round(demandTotal), unpoweredBuildings: unpowered, dealDelivered };
+  // Buildings that use no electricity (parks, landmarks, rewards) never count as blacked out.
+  for (const b of buildings.values()) if (b.zone === 'civic' && !isGenerator(b) && use(b) === 0) b.powered = true;
+  return { powered, supply: Math.round(supplyTotal), demand: Math.round(demandTotal), unpoweredBuildings: unpowered, dealDelivered, grids };
 }

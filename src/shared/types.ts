@@ -1,4 +1,4 @@
-import type { CivicCategory, DealType, Dept, Difficulty, PlantKind } from '../config/balance';
+import type { CivicCategory, DealType, Dept, Difficulty, DisasterKind, PlantKind } from '../config/balance';
 
 export type Rotation = 0 | 1 | 2 | 3;
 export type Phase = 'terraform' | 'running' | 'won' | 'lost';
@@ -123,6 +123,8 @@ export interface MonthReport {
   deals: number;
   dealIncome: number;
   businessIncome: number;
+  /** Upkeep of reward buildings, landmarks and arcologies (Phase 5). */
+  landmarks: number;
 }
 
 export interface Demand {
@@ -163,6 +165,10 @@ export interface CityStats {
   jailCapacity: number;
   hasSeaport: boolean;
   airport: 0 | 1 | 2;
+  /** Phase 5: tiles on fire, flooded, and covered in rubble. */
+  burning: number;
+  flooded: number;
+  rubble: number;
 }
 
 export interface GoalState {
@@ -208,6 +214,8 @@ export type LoseReason = 'bankrupt' | 'ousted' | 'deadline';
 /** Per-city settings that travel with the save file. */
 export interface CitySettings {
   autosaveYears: number;
+  /** Random disasters on/off (Phase 5). */
+  disasters: boolean;
 }
 
 export interface MonthlyRecord {
@@ -324,4 +332,39 @@ export interface PolicyState {
   /** The biggest reasons behind approval, e.g. "+ Low taxes", "− Traffic". */
   approvalWhy: string[];
   news: { milestone: number; flags: number; cooldown: Record<string, number> };
+}
+
+// ------------------------------------------------------------- Phase 5
+
+export interface Disaster {
+  id: number;
+  kind: DisasterKind;
+  /** Current center (tiles; movers like tornadoes and UFOs drift). */
+  x: number;
+  y: number;
+  /** Direction of travel in radians (movers). */
+  heading: number;
+  day: number;
+  daysLeft: number;
+  radius: number;
+}
+
+export interface EmergencyUnit {
+  id: number;
+  kind: 'fire' | 'police';
+  x: number;
+  y: number;
+}
+
+export interface DisasterState {
+  active: Disaster[];
+  units: EmergencyUnit[];
+  nextId: number;
+  /** Day of the last disaster (random disasters wait a while after one). */
+  lastDay: number;
+}
+
+export interface RewardState {
+  /** Reward buildings the citizens have offered (they stay available once unlocked). */
+  unlocked: string[];
 }

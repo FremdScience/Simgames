@@ -1,13 +1,14 @@
 /** Reactive UI state shared between the game controller and Preact components. */
 import { signal } from '@preact/signals';
-import type { PlantKind, RoadKind } from '../config/balance';
+import type { DisasterKind, PlantKind, RoadKind } from '../config/balance';
 import type { CitySummary, DataMapKind, HudStats, QueryResult } from '../shared/protocol';
 import type { GameMessage, LoseReason, ZoneKind } from '../shared/types';
 import { type GlobalSettings, loadSettings } from '../game/settings';
 
 export type Screen = 'menu' | 'newgame' | 'loading' | 'game';
 export type ToolId = 'pan' | 'query' | 'bulldoze' | 'road' | 'raise' | 'lower' | 'level' | 'water' | 'treesAdd' | 'treesRemove' | 'plop'
-  | 'zone' | 'dezone' | 'powerLine' | 'plant' | 'rail' | 'pipe' | 'subway' | 'onramp' | 'civic' | 'business';
+  | 'zone' | 'dezone' | 'powerLine' | 'plant' | 'rail' | 'pipe' | 'subway' | 'onramp' | 'civic' | 'business'
+  | 'reward' | 'disaster' | 'dispatch';
 export type DialogId = null | 'save' | 'load' | 'settings' | 'menu' | 'help' | 'gallery' | 'budget' | 'graphs' | 'cityhall';
 /** Which City Hall tab is showing. */
 export const cityHallTab = signal<'advisors' | 'ordinances' | 'petitions' | 'deals'>('advisors');
@@ -23,6 +24,12 @@ export interface ToolState {
   civic: string;
   /** Signed business deal being placed (BALANCE.business key). */
   business: string;
+  /** Reward building, landmark or arcology being placed (BALANCE.rewards key). */
+  reward: string;
+  /** Disaster to start where the player clicks. */
+  disaster: DisasterKind;
+  /** Emergency unit to dispatch. */
+  unit: 'fire' | 'police';
 }
 
 export interface Toast {
@@ -36,7 +43,7 @@ export const loadingText = signal('Loading…');
 export const stats = signal<HudStats | null>(null);
 export const tool = signal<ToolState>({
   id: 'pan', brush: 1, plop: { zone: 'res', density: 1, size: 1 }, zone: { kind: 'res', density: 1 }, plant: 'coal',
-  road: 'road', civic: 'police', business: '',
+  road: 'road', civic: 'police', business: '', reward: 'statue', disaster: 'fire', unit: 'fire',
 });
 /** A game message as the UI tracks it (id = arrival order, for the scrolling ticker). */
 export interface UiMessage extends GameMessage {
@@ -57,7 +64,7 @@ export const fps = signal(0);
 export const zoomLevel = signal(1);
 export const rotationSig = signal(0);
 /** Which toolbar flyout is open (closed when the player clicks the map). */
-export const flyout = signal<null | 'land' | 'plop' | 'zone' | 'power' | 'roads' | 'water' | 'garbage' | 'services' | 'parks' | 'transit' | 'data'>(null);
+export const flyout = signal<null | 'land' | 'plop' | 'zone' | 'power' | 'roads' | 'water' | 'garbage' | 'services' | 'parks' | 'transit' | 'data' | 'rewards' | 'disasters'>(null);
 /** Underground view (pipes and subways) on/off. */
 export const undergroundSig = signal(false);
 /** Data map overlay being shown. */

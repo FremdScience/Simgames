@@ -242,6 +242,7 @@ export interface BulldozePlan {
   ramps: number[];
   pipes: number[];
   subway: number[];
+  rubble: number[];
 }
 
 export function planBulldoze(
@@ -261,6 +262,7 @@ export function planBulldoze(
   const ramps: number[] = [];
   const pipes: number[] = [];
   const subway: number[] = [];
+  const rubble: number[] = [];
   const bset = new Set<number>();
   const c = BALANCE.costs.bulldoze;
   if (layer === 'underground') {
@@ -270,7 +272,7 @@ export function planBulldoze(
       if (m.subway[ti]) subway.push(ti);
     }
     const cost = (pipes.length + subway.length) * c.road;
-    return { ok: pipes.length + subway.length > 0, cost, roads, lines, trees, buildings: [], rail, highway, ramps, pipes, subway };
+    return { ok: pipes.length + subway.length > 0, cost, roads, lines, trees, buildings: [], rail, highway, ramps, pipes, subway, rubble };
   }
   for (let y = minY; y <= maxY; y++) {
     for (let x = minX; x <= maxX; x++) {
@@ -281,14 +283,16 @@ export function planBulldoze(
       if (m.rail[ti]) rail.push(ti);
       if (m.highway[ti]) highway.push(ti);
       if (m.onramp[ti]) ramps.push(ti);
+      if (m.rubble?.[ti]) rubble.push(ti);
       if (!m.transport[ti] && !m.power[ti] && !m.rail[ti] && m.trees[ti]) trees.push(ti);
     }
   }
-  let cost = (roads.length + lines.length + rail.length + highway.length * 2) * c.road + trees.length * c.tree;
+  let cost = (roads.length + lines.length + rail.length + highway.length * 2) * c.road + trees.length * c.tree
+    + rubble.length * BALANCE.disasters.rubbleClear;
   for (const id of bset) cost += buildingSize(id) ** 2 * c.buildingPerTile;
   const buildings = Array.from(bset);
-  const any = roads.length + lines.length + trees.length + buildings.length + rail.length + highway.length + ramps.length;
-  return { ok: any > 0, cost, roads, lines, trees, buildings, rail, highway, ramps, pipes, subway };
+  const any = roads.length + lines.length + trees.length + buildings.length + rail.length + highway.length + ramps.length + rubble.length;
+  return { ok: any > 0, cost, roads, lines, trees, buildings, rail, highway, ramps, pipes, subway, rubble };
 }
 
 export interface BuildingPlan {
@@ -434,6 +438,8 @@ export interface ZonePlan {
   cost: number;
   /** Tiles that will receive the zone. */
   tiles: number[];
+  /** Power-line tiles the zone replaces. */
+  clearPower: number[];
 }
 
 function rectTiles(n: number, x0: number, y0: number, x1: number, y1: number): number[] {
@@ -444,16 +450,24 @@ function rectTiles(n: number, x0: number, y0: number, x1: number, y1: number): n
   return out;
 }
 
-/** Zone every empty land tile in the rectangle (existing zones without buildings are re-zoned). */
+/**
+ * Zone every empty land tile in the rectangle (existing zones without buildings are re-zoned).
+ * Power lines standing alone on a tile are taken down and replaced by the zone: zoned land
+ * carries power itself, so the grid stays connected through it.
+ */
 export function planZone(m: MapLayers, x0: number, y0: number, x1: number, y1: number, kind: ZoneKind, density: 1 | 2 | 3): ZonePlan {
   const n = m.n;
   const code = zoneCode(kind, density);
+  const clearPower: number[] = [];
   const tiles = rectTiles(n, x0, y0, x1, y1).filter((ti) => {
-    if (m.zones[ti] === code || tileHasStructure(m, ti)) return false;
-    return !isWaterTile(m, ti % n, Math.floor(ti / n));
+    if (m.zones[ti] === code || isWaterTile(m, ti % n, Math.floor(ti / n))) return false;
+    if (!tileHasStructure(m, ti)) return true;
+    const lineOnly = m.power[ti] !== 0 && m.transport[ti] === 0 && m.bldg[ti] === 0 && !(m.rail?.[ti]) && !(m.highway?.[ti]) && !(m.rubble?.[ti]);
+    if (lineOnly) clearPower.push(ti);
+    return lineOnly;
   });
   const cost = tiles.length * BALANCE.costs.zone[density];
-  return { ok: tiles.length > 0, cost, tiles };
+  return { ok: tiles.length > 0, cost, tiles, clearPower };
 }
 
 export interface DezonePlan {

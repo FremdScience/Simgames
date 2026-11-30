@@ -25,7 +25,7 @@ function post(msg: FromWorker, transfer: Transferable[] = []): void {
 }
 
 function deltaTransfers(d: WorldDelta): Transferable[] {
-  const arrays = [d.cornerIdx, d.cornerVal, d.tileIdx, d.trees, d.transport, d.zones, d.power, d.bldg, d.pipes, d.rail, d.subway, d.highway, d.onramp, d.oneway];
+  const arrays = [d.cornerIdx, d.cornerVal, d.tileIdx, d.trees, d.transport, d.zones, d.power, d.bldg, d.pipes, d.rail, d.subway, d.highway, d.onramp, d.oneway, d.rubble, d.fire, d.flood];
   if (d.traffic) arrays.push(d.traffic);
   if (d.watered) arrays.push(d.watered);
   return arrays.map((a) => a.buffer as ArrayBuffer);
@@ -58,7 +58,7 @@ function start(e: Engine, loaded: boolean): void {
   post(
     { type: 'ready', world, stats: e.stats(speed) },
     [world.heights, world.trees, world.transport, world.zones, world.power, world.bldg, world.pipes, world.rail, world.subway,
-      world.highway, world.onramp, world.oneway, world.traffic, world.watered].map((a) => a.buffer as ArrayBuffer),
+      world.highway, world.onramp, world.oneway, world.traffic, world.watered, world.rubble, world.fire, world.flood].map((a) => a.buffer as ArrayBuffer),
   );
   flush(true);
 }

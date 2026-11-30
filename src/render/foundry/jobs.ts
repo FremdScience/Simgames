@@ -8,6 +8,7 @@ import type { SpriteImage } from './scene';
 import { type TreeType, renderTreeTile } from './trees';
 import { renderBoltIcon, renderDropIcon, renderPowerLine, renderZoneTile } from './utility';
 import { renderBridge, renderHighway, renderOnRamp, renderRailTile, renderRoadKindTile, renderVehicle } from './network';
+import { renderCrowd, renderFlames, renderRubble, renderSmoke, renderTornado, renderUfo, renderUnit } from './disasterArt';
 import { renderConstruction } from './buildings/construction';
 
 /**
@@ -27,6 +28,8 @@ import { renderConstruction } from './buildings/construction';
  *   z|code|bits             zone marking
  *   pl|mask|bits|road       power line
  *   icon|bolt / icon|drop   no-power / no-water icons
+ *   fx|flames|intensity|frame, fx|smoke|frame, fx|rubble|variant, fx|tornado|frame,
+ *   fx|ufo|frame, fx|crowd|frame, fx|unit|kind|frame     disaster effects (Phase 5)
  */
 export function runJob(key: string, res: number): SpriteImage[] {
   const p = key.split('|');
@@ -45,7 +48,21 @@ export function runJob(key: string, res: number): SpriteImage[] {
     case 'cs': return [renderConstruction(+p[1], +p[2], +p[3], +p[4], res)];
     case 'z': return [renderZoneTile(+p[1], +p[2], res)];
     case 'pl': return [renderPowerLine(+p[1], +p[2], p[3] === '1', res)];
+    case 'fx': return [renderFx(p, res)];
     case 'icon': return [p[1] === 'drop' ? renderDropIcon(res) : renderBoltIcon(res)];
     default: throw new Error(`Unknown sprite key ${key}`);
+  }
+}
+
+function renderFx(p: string[], res: number): SpriteImage {
+  switch (p[1]) {
+    case 'flames': return renderFlames(+p[2], +p[3], res);
+    case 'smoke': return renderSmoke(+p[2], res);
+    case 'rubble': return renderRubble(+p[2], res);
+    case 'tornado': return renderTornado(+p[2], res);
+    case 'ufo': return renderUfo(+p[2], res);
+    case 'crowd': return renderCrowd(+p[2], res);
+    case 'unit': return renderUnit(p[2] === 'police' ? 'police' : 'fire', +p[3], res);
+    default: throw new Error(`Unknown effect ${p.join('|')}`);
   }
 }

@@ -9,6 +9,8 @@ import { screen } from '../state';
 
 const POP_PRESETS = [10_000, 50_000, 100_000, 250_000];
 const CASH_PRESETS = [250_000, 1_000_000, 5_000_000];
+/** Reward buildings and arcologies that make a good long-term goal. */
+const GOAL_LANDMARKS = ['science-center', 'city-hall', 'opera-house', 'arco-terrace', 'arco-forest', 'arco-spire', 'arco-orbital'];
 const APPROVAL_PRESETS = [60, 70, 80];
 
 const CITY_NAMES = ['Maple Hollow', 'Port Avalon', 'Riverbend', 'Cedar Falls', 'New Brighton', 'Stonebridge', 'Harbor Point', 'Ashford', 'Lakeview', 'Fairhaven', 'Copper Ridge', 'Willowmere'];
@@ -26,6 +28,7 @@ export function NewGame() {
   const [startYear, setStartYear] = useState(1950);
   const [goalType, setGoalType] = useState<GoalType>('population');
   const [goalTarget, setGoalTarget] = useState(50_000);
+  const [landmark, setLandmark] = useState('city-hall');
   const [deadlineOn, setDeadlineOn] = useState(false);
   const [deadline, setDeadline] = useState(2050);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -58,7 +61,9 @@ export function NewGame() {
     const floor = goalType === 'treasury' ? BALANCE.difficulty[difficulty].startFunds + BALANCE.goals.treasuryMinAboveStart : 0;
     const goal: GoalConfig = difficulty === 'sandbox'
       ? { type: 'none', target: 0 }
-      : { type: goalType, target: Math.max(floor, goalTarget), deadlineYear: deadlineOn ? deadline : null };
+      : goalType === 'landmark'
+        ? { type: 'landmark', target: 0, landmark, deadlineYear: deadlineOn ? deadline : null }
+        : { type: goalType, target: Math.max(floor, goalTarget), deadlineYear: deadlineOn ? deadline : null };
     const params: NewGameParams = {
       cityName, mayorName, difficulty, size: BALANCE.map.sizes[size],
       terrain: { mode, seed, hills, water, trees }, startYear, goal,
@@ -129,7 +134,7 @@ export function NewGame() {
               <button class={`btn small ${goalType === 'population' ? 'active' : ''}`} onClick={() => setGoal('population')}>Population</button>
               <button class={`btn small ${goalType === 'treasury' ? 'active' : ''}`} onClick={() => setGoal('treasury')}>Treasury</button>
               <button class={`btn small ${goalType === 'approval' ? 'active' : ''}`} onClick={() => setGoal('approval')}>Approval</button>
-              <button class="btn small" disabled title="Reward buildings arrive in Phase 5">Landmark (Phase 5)</button>
+              <button class={`btn small ${goalType === 'landmark' ? 'active' : ''}`} onClick={() => setGoal('landmark')}>Landmark</button>
             </div>
             {goalType === 'population' && (
               <div class="preset-row">
@@ -142,6 +147,19 @@ export function NewGame() {
                 {CASH_PRESETS.filter((p) => p >= minCash).map((p) => <button class={`btn small ${goalTarget === p ? 'active' : ''}`} onClick={() => setGoalTarget(p)}>${fmt(p)}</button>)}
                 <input class="field" style={{ width: 120 }} type="number" min={minCash} step={10000} value={goalTarget} onInput={(e) => setGoalTarget(Math.max(minCash, +e.currentTarget.value))} />
                 <span class="muted" style={{ alignSelf: 'center', fontSize: 11 }}>needs {BALANCE.goals.treasuryMinPopulation.toLocaleString()}+ residents</span>
+              </div>
+            )}
+            {goalType === 'landmark' && (
+              <div class="preset-row">
+                {GOAL_LANDMARKS.map((k) => {
+                  const r = BALANCE.rewards[k];
+                  const late = !!r.unlockYear && deadlineOn && deadline <= r.unlockYear;
+                  return (
+                    <button class={`btn small ${landmark === k ? 'active' : ''}`} disabled={late}
+                      title={`${r.blurb} ${r.group === 'arcology' ? `Can be built from ${r.unlockYear} with ${(r.minPop ?? 0).toLocaleString()} residents.` : `Offered at ${(r.minPop ?? 0).toLocaleString()} residents${r.minEducation ? ` and ${r.minEducation}% education` : ''}.`}`}
+                      onClick={() => setLandmark(k)}>{r.name}{r.unlockYear ? ` (${r.unlockYear}+)` : ''}</button>
+                  );
+                })}
               </div>
             )}
             {goalType === 'approval' && (
@@ -158,6 +176,7 @@ export function NewGame() {
               To win, reach the target and then keep the city healthy for {BALANCE.goals.healthyMonths} months in a row: income must cover
               running costs, no blackouts, and approval of at least {BALANCE.goals.minApproval}%. Treasury goals count cash minus loans.
               {goalType === 'approval' && ` Approval goals need at least ${BALANCE.goals.approvalMinPopulation.toLocaleString()} residents.`}
+              {goalType === 'landmark' && ' Landmark goals are reached once the building stands: grow the city until citizens offer it (or until the technology arrives), then place it.'}
               {' '}You lose if you stay bankrupt with every loan taken for a year, or approval stays under {BALANCE.lose.ousterApproval}% for two years.
             </p>
           </fieldset>

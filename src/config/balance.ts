@@ -73,6 +73,35 @@ export interface OrdinanceSpec {
 
 export type DealType = 'sellPower' | 'buyPower' | 'sellWater' | 'buyWater' | 'importGarbage' | 'exportGarbage';
 
+/** Reward buildings, landmarks and arcologies (Phase 5). */
+export interface RewardSpec {
+  name: string;
+  group: 'reward' | 'landmark' | 'arcology';
+  size: number;
+  /** Cost to place (rewards are free gifts from grateful citizens). */
+  cost: number;
+  upkeep: number;
+  /** Unlock requirements. */
+  minPop?: number;
+  minApproval?: number;
+  minEducation?: number;
+  unlockYear?: number;
+  needsWater?: boolean;
+  /** City-wide effects while standing. */
+  effects: Partial<Modifiers>;
+  /** Land value bonus at the center, fading over the radius (tiles). */
+  landValue?: number;
+  radius?: number;
+  /** Arcologies: residents and jobs when full, power (MW) and water (units) they need when full. */
+  residents?: number;
+  jobs?: number;
+  power?: number;
+  water?: number;
+  blurb: string;
+}
+
+export type DisasterKind = 'fire' | 'flood' | 'tornado' | 'earthquake' | 'riot' | 'ufo';
+
 export interface BusinessSpec {
   name: string;
   size: number;
@@ -533,6 +562,51 @@ export const BALANCE = {
     lapsed: 0,
     broken: -10,
     fade: 0.12,
+  },
+
+  /** Reward buildings, landmarks and arcologies (Phase 5). */
+  rewards: {
+    'mayor-house': { name: "Mayor's Residence", group: 'reward', size: 2, cost: 0, upkeep: 0, minPop: 2_000, minApproval: 55, effects: { approval: 2 }, landValue: 20, radius: 6, blurb: 'A stately home for the mayor, a gift from grateful citizens.' },
+    'town-hall': { name: 'Town Hall', group: 'reward', size: 3, cost: 0, upkeep: 200, minPop: 5_000, effects: { approval: 2 }, landValue: 15, radius: 8, blurb: 'A proper seat of government with a clock and a flag.' },
+    'statue': { name: 'Statue of the Mayor', group: 'reward', size: 1, cost: 0, upkeep: 0, minPop: 1_000, minApproval: 65, effects: { approval: 1 }, landValue: 10, radius: 4, blurb: 'Citizens honor a beloved mayor in bronze.' },
+    'courthouse': { name: 'Courthouse', group: 'reward', size: 2, cost: 0, upkeep: 300, minPop: 10_000, effects: { crime: -0.05 }, landValue: 12, radius: 6, blurb: 'Swift justice cuts crime citywide.' },
+    'science-center': { name: 'Science Center', group: 'reward', size: 3, cost: 0, upkeep: 400, minPop: 20_000, minEducation: 50, effects: { education: 4 }, landValue: 15, radius: 8, blurb: 'Hands-on exhibits inspire a new generation.' },
+    'city-hall': { name: 'Grand City Hall', group: 'reward', size: 4, cost: 0, upkeep: 600, minPop: 30_000, effects: { approval: 3 }, landValue: 25, radius: 10, blurb: 'A domed civic palace worthy of a great city.' },
+    'opera-house': { name: 'Opera House', group: 'reward', size: 3, cost: 0, upkeep: 500, minPop: 50_000, effects: { approval: 3, demandCom: 0.03 }, landValue: 25, radius: 10, blurb: 'World-class performances draw visitors and pride.' },
+    'needle-tower': { name: 'Observation Needle', group: 'landmark', size: 2, cost: 12_000, upkeep: 100, effects: { approval: 1, demandCom: 0.01 }, landValue: 15, radius: 8, blurb: 'A slender tower with a revolving restaurant on top.' },
+    'grand-arch': { name: 'Grand Arch', group: 'landmark', size: 2, cost: 9_000, upkeep: 60, effects: { approval: 1, demandCom: 0.01 }, landValue: 12, radius: 6, blurb: 'A soaring stainless arch over a plaza.' },
+    'clock-tower': { name: 'Clock Tower', group: 'landmark', size: 1, cost: 4_000, upkeep: 30, effects: { approval: 1 }, landValue: 10, radius: 5, blurb: 'A Gothic clock tower that chimes the hours.' },
+    'pyramid': { name: 'Glass Pyramid', group: 'landmark', size: 2, cost: 10_000, upkeep: 80, effects: { approval: 1, demandCom: 0.01 }, landValue: 14, radius: 7, blurb: 'A gleaming glass pyramid over a sunken plaza.' },
+    'capitol-dome': { name: 'Domed Capitol', group: 'landmark', size: 3, cost: 18_000, upkeep: 150, effects: { approval: 2 }, landValue: 18, radius: 8, blurb: 'A white columned capitol under a great dome.' },
+    'lighthouse': { name: 'Lighthouse', group: 'landmark', size: 1, cost: 3_000, upkeep: 20, needsWater: true, effects: { approval: 1 }, landValue: 12, radius: 5, blurb: 'A striped lighthouse watching over the shore. Must touch water.' },
+    'great-wheel': { name: 'Great Wheel', group: 'landmark', size: 2, cost: 8_000, upkeep: 90, effects: { approval: 1, demandCom: 0.02 }, landValue: 10, radius: 6, blurb: 'A giant observation wheel with views for miles.' },
+    'pagoda': { name: 'Pagoda Garden', group: 'landmark', size: 2, cost: 7_000, upkeep: 50, effects: { approval: 1 }, landValue: 16, radius: 6, blurb: 'A five-tiered pagoda in a tranquil garden.' },
+    'arco-terrace': { name: 'Terrace Arcology', group: 'arcology', size: 4, cost: 120_000, upkeep: 4_000, minPop: 40_000, unlockYear: 2000, residents: 15_000, jobs: 3_000, power: 500, water: 3_000, effects: {}, blurb: 'A stepped mega-structure of homes, shops and gardens for 15,000 people.' },
+    'arco-forest': { name: 'Forest Arcology', group: 'arcology', size: 4, cost: 180_000, upkeep: 5_000, minPop: 50_000, unlockYear: 2025, residents: 25_000, jobs: 5_000, power: 350, water: 4_000, effects: { pollution: -0.02 }, blurb: 'A living tower wrapped in forest, home to 25,000.' },
+    'arco-spire': { name: 'Spire Arcology', group: 'arcology', size: 4, cost: 260_000, upkeep: 7_000, minPop: 60_000, unlockYear: 2050, residents: 40_000, jobs: 8_000, power: 800, water: 6_000, effects: {}, blurb: 'A gleaming spire city reaching into the clouds, home to 40,000.' },
+    'arco-orbital': { name: 'Launch Arcology', group: 'arcology', size: 4, cost: 400_000, upkeep: 10_000, minPop: 80_000, unlockYear: 2075, residents: 60_000, jobs: 12_000, power: 1_000, water: 8_000, effects: { approval: 2 }, blurb: 'A self-contained city of 60,000, with its own launch pad to the stars.' },
+  } as Record<string, RewardSpec>,
+
+  /** Disasters and emergency response (Phase 5). */
+  disasters: {
+    /** Random disasters: monthly chance once the city qualifies. */
+    monthlyChance: 1 / 140,
+    minPopulation: 2_000,
+    minYears: 5,
+    /** Weights for which random disaster happens (riots and UFOs are rarer, fires most common). */
+    weights: { fire: 5, flood: 2, tornado: 2, earthquake: 1.5, riot: 1, ufo: 0.4 } as Record<DisasterKind, number>,
+    /** Approval penalty while a disaster is under way. */
+    approvalHit: 5,
+    fire: { spreadChance: 0.08, burnDays: 12, naturalPutOut: 0.04, stationPutOut: 0.22, unitPutOut: 0.65, unitRadius: 2, treeSpread: 0.06 },
+    flood: { radius: 12, days: 24, damageChance: 0.35, maxRise: 1 },
+    tornado: { days: 10, stepsPerDay: 2, radius: 1, fireChance: 0.08 },
+    earthquake: { minRadius: 10, maxRadius: 22, centerDamage: 0.55, fireChance: 0.1, roadBreak: 0.12, shakeDays: 2 },
+    riot: { days: 30, radius: 3, damageChance: 0.06, fireChance: 0.3, unitDisperse: 0.3, unitRadius: 3, approvalMax: 25, crimeMin: 90 },
+    ufo: { days: 14, stepsPerDay: 1.5, travelSteps: 3, zapsPerDay: 1, radius: 2 },
+    /** Clearing rubble costs this per tile. */
+    rubbleClear: 5,
+    /** Dispatchable units: fire units per fire station (HQ counts double), police units per station. */
+    unitsPerStation: 1,
   },
 
   maintenance: {

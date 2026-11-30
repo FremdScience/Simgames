@@ -79,6 +79,11 @@ export function serializeState(state: CityState, population = state.stats.popula
     lastReport: state.lastReport,
     tipsShown: state.tipsShown,
     policy: state.policy,
+    rubble: encodeTA(state.rubble),
+    fire: encodeTA(state.fire),
+    flood: encodeTA(state.flood),
+    disasters: state.disasters,
+    rewards: state.rewards,
   };
   return {
     format: 'simbuilder',
@@ -169,5 +174,10 @@ export function deserializeState(save: SaveFile): CityState {
     lastReport: s.lastReport,
     tipsShown: s.tipsShown ?? 0,
     policy: s.policy,
+    rubble: decodeTA(s.rubble) as Uint8Array,
+    fire: decodeTA(s.fire) as Uint8Array,
+    flood: decodeTA(s.flood) as Uint8Array,
+    disasters: s.disasters,
+    rewards: s.rewards,
   };
 }

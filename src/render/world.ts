@@ -48,6 +48,9 @@ export class WorldRenderer {
   /** Moving vehicles: ground level (under buildings) and elevated (highways, bridges). */
   readonly vehicleLayer = new Container();
   readonly vehicleTopLayer = new Container();
+  /** Disasters: flood water on the ground, effects (flames, smoke, movers, units) over everything. */
+  readonly floodLayer = new Graphics();
+  readonly fxLayer = new Container();
   underground = false;
   private dataMap: { kind: DataMapKind; values: Uint8Array } | null = null;
   private blink = 0;
@@ -66,6 +69,7 @@ export class WorldRenderer {
   private bridgeS: (Sprite | null)[] = [];
   private hwS: (Sprite | null)[] = [];
   private rampS: (Sprite | null)[] = [];
+  private rubbleS: (Sprite | null)[] = [];
   private bSprites = new Map<number, Sprite[]>();
   private waiting = new Map<string, Set<number>>();
   private waitingB = new Map<string, Set<number>>();
@@ -74,7 +78,7 @@ export class WorldRenderer {
   maxGroundRes = 2;
 
   constructor(private view: CityView, private store: SpriteStore) {
-    this.root.addChild(this.skirt, this.groundLayer, this.vehicleLayer, this.objectLayer, this.vehicleTopLayer, this.dataLayer, this.underLayer, this.iconLayer, this.overlay);
+    this.root.addChild(this.skirt, this.groundLayer, this.floodLayer, this.vehicleLayer, this.objectLayer, this.vehicleTopLayer, this.fxLayer, this.dataLayer, this.underLayer, this.iconLayer, this.overlay);
   }
 
   get n(): number {
@@ -122,6 +126,7 @@ export class WorldRenderer {
     this.bridgeS = new Array(n * n).fill(null);
     this.hwS = new Array(n * n).fill(null);
     this.rampS = new Array(n * n).fill(null);
+    this.rubbleS = new Array(n * n).fill(null);
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) this.updateTile(x, y);
     for (const b of this.view.buildings.values()) this.addBuilding(b);
     this.drawSkirt();
@@ -275,6 +280,7 @@ export class WorldRenderer {
     if (!hasWater) this.hide(this.waterS, vi);
     if (!hasDecal) this.hide(this.decalS, vi);
     this.updateTree(x, y, u, v, vi, min);
+    this.updateRubble(x, y, u, v, vi, min);
     this.updateLine(x, y, u, v, vi, min);
     this.updateNetworkObjects(x, y, u, v, vi, min);
   }
@@ -344,6 +350,16 @@ export class WorldRenderer {
     const key = `pl|${mask}|${bits}|${m.transport[ti] ? 1 : 0}`;
     const e = this.fetch(this.waiting, key, this.store.objRes, ti);
     this.placeSprite(this.lineS, vi, e, this.chunkObj[this.chunkIndex(u, v)], isoX(u, v), isoY(u, v, min), (u + v) * 8 + 1);
+  }
+
+  /** Heaps of rubble left by disasters (until bulldozed). */
+  private updateRubble(x: number, y: number, u: number, v: number, vi: number, min: number): void {
+    const m = this.view;
+    const ti = y * m.n + x;
+    const r = m.rubble[ti];
+    if (!r || m.bldg[ti]) { this.hide(this.rubbleS, vi); return; }
+    const e = this.fetch(this.waiting, `fx|rubble|${(r - 1) & 3}`, this.store.objRes, ti);
+    this.placeSprite(this.rubbleS, vi, e, this.chunkObj[this.chunkIndex(u, v)], isoX(u, v), isoY(u, v, min), (u + v) * 8 + 1);
   }
 
   private updateTree(x: number, y: number, u: number, v: number, vi: number, min: number): void {
@@ -513,12 +529,14 @@ export class WorldRenderer {
     this.objectLayer.visible = !on;
     this.vehicleLayer.visible = !on;
     this.vehicleTopLayer.visible = !on;
+    this.fxLayer.visible = !on;
+    this.floodLayer.visible = !on;
     this.groundLayer.alpha = on ? 0.35 : 1;
     this.drawUnderground();
   }
 
   /** Corner-accurate screen polygon for a tile (inset 0..0.5). */
-  private tilePoly(x: number, y: number, inset = 0): number[] {
+  tilePoly(x: number, y: number, inset = 0): number[] {
     const m = this.view;
     const n = m.n;
     const r = this.rotation;

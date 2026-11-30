@@ -36,13 +36,15 @@ import {
 } from './deals';
 import { monthlyNews } from './news';
 import { answerBusiness, answerPetition, businessSpec, monthlyPolicy, setOrdinance } from './policy';
+import { dailyDisasters, dispatchUnit, monthlyDisasterCheck, recallUnits, startDisaster, unitsAvailable } from './disasters';
+import { monthlyRewards, rewardBlocker, rewardSpec } from './rewards';
 import { type CityState, createCityState, dateOf } from './state';
 import { MAX_TREE_DENSITY } from './terrain/generate';
 
 const STAGES = BALANCE.zones.constructionStages;
 
 /** Per-tile layers that player actions can change (and undo restores). */
-const TILE_LAYERS = ['trees', 'transport', 'zones', 'power', 'pipes', 'rail', 'subway', 'highway', 'onramp', 'oneway'] as const;
+const TILE_LAYERS = ['trees', 'transport', 'zones', 'power', 'pipes', 'rail', 'subway', 'highway', 'onramp', 'oneway', 'rubble'] as const;
 type TileLayer = (typeof TILE_LAYERS)[number];
 
 interface Txn {
@@ -98,6 +100,9 @@ export class Engine implements SimCtx {
   private traffic: Traffic;
   private powerDeals = new Map<number, boolean>();
   private waterDeals = new Map<number, boolean>();
+  /** Latest grid / pipe-network totals per generator and water facility (for queries). */
+  private powerGrids = new Map<number, { own: number; supply: number; demand: number }>();
+  private waterNets = new Map<number, { own: number; supply: number; demand: number }>();
   private fireMap: Uint8Array;
   private healthMap: Uint8Array;
   private sim = newTxn(); // scratch txn for simulation-made changes
@@ -152,6 +157,7 @@ export class Engine implements SimCtx {
     for (const b of s.buildings.values()) if (buildingWaterUse(b) > 0) before.set(b.id, b.water);
     const w = computeWater(s);
     this.waterDeals = w.dealDelivered;
+    this.waterNets = w.nets;
     s.watered.set(w.watered);
     s.stats.waterSupply = w.supply;
     s.stats.waterDemand = w.demand;
@@ -251,6 +257,18 @@ export class Engine implements SimCtx {
       case 'foundCity': return this.cmdFound();
       case 'setAutosave':
         this.state.settings.autosaveYears = Math.max(0, Math.min(50, Math.floor(cmd.years)));
+        return { ok: true };
+      case 'reward': return this.cmdReward(cmd);
+      case 'disaster': {
+        const nf = this.needsFounding();
+        if (nf) return nf;
+        return startDisaster(this, cmd.kind, cmd.x, cmd.y);
+      }
+      case 'dispatch': return dispatchUnit(this, cmd.unit, cmd.x, cmd.y);
+      case 'recallUnits': return recallUnits(this);
+      case 'setDisasters':
+        this.state.settings.disasters = cmd.on;
+        this.message('info', cmd.on ? 'Random disasters are on.' : 'Random disasters are off.');
         return { ok: true };
     }
   }
@@ -530,6 +548,8 @@ export class Engine implements SimCtx {
     for (const ti of plan.ramps) this.setTile(txn, 'onramp', ti, 0);
     for (const ti of plan.pipes) this.setTile(txn, 'pipes', ti, 0);
     for (const ti of plan.subway) this.setTile(txn, 'subway', ti, 0);
+    for (const ti of plan.rubble) this.setTile(txn, 'rubble', ti, 0);
+    if (plan.rubble.length) s.stats.rubble = Math.max(0, s.stats.rubble - plan.rubble.length);
     this.charge(txn, plan.cost);
     this.commit(txn, 'Bulldoze');
     this.markPowerDirty();
@@ -585,6 +605,7 @@ export class Engine implements SimCtx {
     if (!this.canAfford(plan.cost)) return this.notEnough(plan.cost);
     const txn = newTxn();
     const code = zoneCode(cmd.zone, cmd.density);
+    for (const ti of plan.clearPower) this.setPower(txn, ti, 0);
     for (const ti of plan.tiles) this.setZone(txn, ti, code);
     this.charge(txn, plan.cost);
     this.commit(txn, 'Zone');
@@ -676,6 +697,53 @@ export class Engine implements SimCtx {
     this.charge(txn, plan.cost);
     this.commit(txn, `Build ${spec.name}`);
     this.markPowerDirty();
+    return { ok: true, cost: txn.cost };
+  }
+
+  private cmdReward(cmd: Extract<Command, { type: 'reward' }>): CommandResult {
+    const s = this.state;
+    const nf = this.needsFounding();
+    if (nf) return nf;
+    const spec = BALANCE.rewards[cmd.kind];
+    if (!spec) return { ok: false, message: 'Unknown building.' };
+    const blocked = rewardBlocker(s, cmd.kind);
+    if (blocked) return { ok: false, message: `${spec.name}: ${blocked}` };
+    const plan = planBuilding(s, cmd.x, cmd.y, spec.size, 0);
+    if (!plan.ok) return { ok: false, message: plan.reason };
+    if (spec.needsWater) {
+      let wet = false;
+      for (let k = -1; k <= spec.size && !wet; k++) {
+        for (const [tx, ty] of [[cmd.x + k, cmd.y - 1], [cmd.x + k, cmd.y + spec.size], [cmd.x - 1, cmd.y + k], [cmd.x + spec.size, cmd.y + k]]) {
+          if (inBounds(s.n, tx, ty) && isWaterTile(s, tx, ty)) { wet = true; break; }
+        }
+      }
+      if (!wet) return { ok: false, message: `The ${spec.name} must touch water.` };
+    }
+    const cost = spec.cost + plan.cost;
+    if (!this.canAfford(cost)) return this.notEnough(cost);
+    const txn = newTxn();
+    for (const [ci, h] of plan.heights) this.setHeight(txn, ci, h);
+    for (const ti of plan.clearTrees) this.setTree(txn, ti, 0);
+    for (let dy = 0; dy < spec.size; dy++) for (let dx = 0; dx < spec.size; dx++) {
+      const ti = (cmd.y + dy) * s.n + cmd.x + dx;
+      if (s.zones[ti]) this.setZone(txn, ti, 0);
+    }
+    const arco = spec.group === 'arcology';
+    const b: Building = {
+      id: s.nextBuildingId++, kind: cmd.kind, zone: 'civic', density: 3, x: cmd.x, y: cmd.y, size: spec.size,
+      facing: plan.facing, variant: this.rng.int(0, 0xffff), baseHeight: plan.baseHeight, builtDay: s.day,
+      stage: STAGES, stageDay: s.day, capacity: spec.residents ?? 0, occupancy: arco ? 0.02 : 1, abandoned: false, emptyMonths: 0,
+      powered: !arco,
+    };
+    this.addBuilding(txn, b);
+    this.charge(txn, cost);
+    this.commit(txn, `Build ${spec.name}`);
+    this.coverageDirty = true;
+    this.markPowerDirty();
+    if (arco) this.waterDirty = true;
+    this.message('news', spec.group === 'reward' ? `${s.meta.cityName} unveils its new ${spec.name}. Crowds cheer.`
+      : spec.group === 'landmark' ? `The ${spec.name} opens to the public. Tourists line up for photos.`
+        : `The ${spec.name} is finished. The first residents move in.`);
     return { ok: true, cost: txn.cost };
   }
 
@@ -952,6 +1020,21 @@ export class Engine implements SimCtx {
     this.bumpSim();
   }
 
+  simSetTile(layer: 'rubble' | 'fire' | 'flood' | 'trees' | 'power' | 'transport' | 'pipes' | 'rail', ti: number, v: number): void {
+    const s = this.state;
+    if (s[layer][ti] === v) return;
+    if (layer === 'fire' || layer === 'flood') {
+      // Not undoable: fires and floods are the simulation's business.
+      s[layer][ti] = v;
+      this.dirtyTiles.add(ti);
+      return;
+    }
+    this.setTile(this.sim, layer, ti, v);
+    if (layer === 'power') this.markPowerDirty();
+    if (layer === 'pipes') this.waterDirty = true;
+    this.bumpSim();
+  }
+
   event(e: GameEvent): void {
     this.events.push(e);
   }
@@ -963,6 +1046,7 @@ export class Engine implements SimCtx {
     const r = computePower(s);
     this.poweredTiles = r.powered;
     this.powerDeals = r.dealDelivered;
+    this.powerGrids = r.grids;
     s.stats.powerSupply = r.supply;
     s.stats.powerDemand = Math.round(r.demand);
     s.stats.unpowered = r.unpoweredBuildings;
@@ -991,6 +1075,7 @@ export class Engine implements SimCtx {
     if (this.waterDirty || s.day % 5 === 0) this.recomputeWater();
     advanceConstruction(this);
     growthStripe(this, s.day % dpm);
+    dailyDisasters(this);
     if (s.day % dpm === 0) this.endOfMonth();
   }
 
@@ -1056,6 +1141,8 @@ export class Engine implements SimCtx {
     s.stats.avgLandValue = lvN > 0 ? Math.round(lvSum / lvN) : 0;
     updateDemand(this, c);
     monthlyPolicy(this);
+    monthlyRewards(this);
+    monthlyDisasterCheck(this);
     monthlyDeals(this, new Map([...this.powerDeals, ...this.waterDeals]));
     monthlyBudget(this, this.infraUpkeep());
     updateApproval(this, this.popYearAgo());
@@ -1135,6 +1222,26 @@ export class Engine implements SimCtx {
 
   // ------------------------------------------------------------ queries
 
+  /** "How much of this plant/pump is in use" lines for a query, from its network's totals. */
+  private usageLines(net: { own: number; supply: number; demand: number } | undefined, unit: string, problems: { text: string; fix: string }[]): string[] {
+    if (!net) return [];
+    const fmt = (v: number) => Math.round(v).toLocaleString();
+    const own = Math.max(0, net.own);
+    const load = net.supply > 0 ? Math.min(1, net.demand / net.supply) : 0;
+    const used = own * load;
+    const out = [`In use: ${fmt(used)} of ${fmt(own)} ${unit} (${Math.round(load * 100)}%) · ${fmt(own - used)} ${unit} spare`];
+    if (Math.round(net.supply) !== Math.round(own)) {
+      out.push(`Its network: ${fmt(net.demand)} ${unit} needed of ${fmt(net.supply)} ${unit} from all sources`);
+    }
+    if (net.demand > net.supply) {
+      problems.push({
+        text: `Overloaded: the network needs ${fmt(net.demand - net.supply)} ${unit} more than it gets.`,
+        fix: unit === 'MW' ? 'Build another power plant on this grid, or connect it to one with spare power.' : 'Build another pump or water tower on this pipe network.',
+      });
+    }
+    return out;
+  }
+
   query(x: number, y: number): QueryResult | null {
     const s = this.state;
     if (!inBounds(s.n, x, y)) return null;
@@ -1145,6 +1252,20 @@ export class Engine implements SimCtx {
     lines.push(`Land value: ${s.landValue[ti]} / 255 · Pollution: ${s.pollution[ti]} / 255`);
     const cspec = b ? civicSpec(b) : undefined;
     if (b && cspec) return this.queryCivic(b, cspec, lines);
+    const rspec = b ? rewardSpec(b) : undefined;
+    if (b && rspec) {
+      const out = [rspec.blurb];
+      if (rspec.group === 'arcology') {
+        out.push(`Residents: ${Math.round((rspec.residents ?? 0) * b.occupancy).toLocaleString()} of ${(rspec.residents ?? 0).toLocaleString()} · jobs ${Math.round((rspec.jobs ?? 0) * b.occupancy).toLocaleString()}`);
+        out.push(`Power: ${b.powered ? 'yes' : 'NO'} · Water: ${b.water === false ? 'NO' : 'yes'}`);
+      }
+      if (rspec.upkeep) out.push(`Upkeep: $${rspec.upkeep.toLocaleString()}/year`);
+      const probs = rspec.group === 'arcology' && (!b.powered || b.water === false) ? [{ text: 'Arcologies need power and water to fill up.', fix: 'Connect it to the grid and lay pipes within 4 tiles.' }] : [];
+      return { title: rspec.name, lines: [...out, ...lines], problems: probs };
+    }
+    if (s.fire[ti]) lines.unshift(`ON FIRE (day ${s.fire[ti]})`);
+    if (s.flood[ti]) lines.unshift(`Flooded (${s.flood[ti]} more days)`);
+    if (!b && s.rubble[ti]) return { title: 'Rubble', lines: ['Destroyed in a disaster. Bulldoze it so the city can rebuild.', ...lines], problems: [] };
     const bspec = b ? businessSpec(b) : undefined;
     if (b && bspec) {
       return {
@@ -1157,7 +1278,8 @@ export class Engine implements SimCtx {
     if (b?.plant) {
       const spec = BALANCE.power.plants[b.plant];
       const age = plantAgeYears(s, b);
-      lines.unshift(`Output: ${Math.round(plantOutput(s, b)).toLocaleString()} MW of ${spec.output.toLocaleString()} MW`, `Age: ${age.toFixed(1)} years (lifespan ${spec.lifespan})`, `Upkeep: $${spec.upkeep.toLocaleString()}/year`);
+      lines.unshift(`Output: ${Math.round(plantOutput(s, b)).toLocaleString()} MW of ${spec.output.toLocaleString()} MW`, ...this.usageLines(this.powerGrids.get(b.id), 'MW', problems),
+        `Age: ${age.toFixed(1)} years (lifespan ${spec.lifespan})`, `Upkeep: $${spec.upkeep.toLocaleString()}/year`);
       if (age > spec.lifespan) problems.push({ text: 'Worn out: output is dropping.', fix: 'Build a replacement plant, then bulldoze this one.' });
       if (s.budget.funding.power < 100) problems.push({ text: `Power funding is ${s.budget.funding.power}%.`, fix: 'Raise power funding in the Budget window.' });
       return { title: spec.name, lines, problems };
@@ -1234,7 +1356,9 @@ export class Engine implements SimCtx {
       case 'water': {
         const touches = b.kind === 'water-pump' && planCivicTouchesWater(s, b);
         out.push(`Pumps up to ${Math.round((spec.capacity ?? 0) * (touches ? 2 : 1)).toLocaleString()} units/month${touches ? ' (next to water: doubled)' : ''}`);
-        out.push(`City water: ${s.stats.waterSupply.toLocaleString()} supplied / ${s.stats.waterDemand.toLocaleString()} used`);
+        if (!b.powered) out.push('Not pumping: it needs power.');
+        else out.push(...this.usageLines(this.waterNets.get(b.id), 'units', problems));
+        out.push(`Whole city: ${s.stats.waterDemand.toLocaleString()} units needed (including homes beyond pipe reach) · ${s.stats.waterSupply.toLocaleString()} supplied`);
         if (!s.pipes.some((v) => v)) problems.push({ text: 'No pipes yet.', fix: 'Press U and drag water pipes from here under your neighborhoods.' });
         break;
       }
@@ -1245,7 +1369,10 @@ export class Engine implements SimCtx {
         if (landfillStage(b) >= 3) problems.push({ text: 'Nearly full.', fix: 'Build another landfill or an incinerator.' });
         break;
       }
-      case 'incinerator': out.push(`Burns ${(spec.capacity ?? 0).toLocaleString()} t/month${spec.power ? ` and makes ${Math.round(generatorOutput(s, b))} MW` : ''}`); break;
+      case 'incinerator':
+        out.push(`Burns ${(spec.capacity ?? 0).toLocaleString()} t/month${spec.power ? ` and makes ${Math.round(generatorOutput(s, b))} MW` : ''}`);
+        if (spec.power) out.push(...this.usageLines(this.powerGrids.get(b.id), 'MW', problems));
+        break;
       case 'jail': out.push(`City inmates: ${s.stats.inmates.toLocaleString()} / capacity ${s.stats.jailCapacity.toLocaleString()}`); break;
       case 'seaport': out.push(`Industry jobs: ${s.stats.indJobs.toLocaleString()} (a port is needed above ${BALANCE.transport.portThreshold.toLocaleString()})`); break;
       case 'airport': out.push(`Commercial jobs: ${s.stats.comJobs.toLocaleString()} (airports are needed above ${BALANCE.transport.airportThreshold.toLocaleString()})`); break;
@@ -1303,6 +1430,9 @@ export class Engine implements SimCtx {
       oneway: s.oneway.slice(),
       traffic: s.traffic.slice(),
       watered: s.watered.slice(),
+      rubble: s.rubble.slice(),
+      fire: s.fire.slice(),
+      flood: s.flood.slice(),
       bldg: s.bldg.slice(),
       buildings: Array.from(s.buildings.values(), (b) => ({ ...b })),
     };
@@ -1321,7 +1451,10 @@ export class Engine implements SimCtx {
     const zones = new Uint8Array(k);
     const power = new Uint8Array(k);
     const bldg = new Uint32Array(k);
-    const extra = { pipes: new Uint8Array(k), rail: new Uint8Array(k), subway: new Uint8Array(k), highway: new Uint8Array(k), onramp: new Uint8Array(k), oneway: new Uint8Array(k) };
+    const extra = {
+      pipes: new Uint8Array(k), rail: new Uint8Array(k), subway: new Uint8Array(k), highway: new Uint8Array(k), onramp: new Uint8Array(k), oneway: new Uint8Array(k),
+      rubble: new Uint8Array(k), fire: new Uint8Array(k), flood: new Uint8Array(k),
+    };
     for (let i = 0; i < k; i++) {
       const ti = tileIdx[i];
       trees[i] = s.trees[ti];
@@ -1335,6 +1468,9 @@ export class Engine implements SimCtx {
       extra.highway[i] = s.highway[ti];
       extra.onramp[i] = s.onramp[ti];
       extra.oneway[i] = s.oneway[ti];
+      extra.rubble[i] = s.rubble[ti];
+      extra.fire[i] = s.fire[ti];
+      extra.flood[i] = s.flood[ti];
     }
     const buildings = this.bldgOps;
     this.dirtyCorners = new Set();
@@ -1444,6 +1580,11 @@ export class Engine implements SimCtx {
       lowApprovalMonths: s.goal.lowApprovalMonths,
       policy: s.policy,
       connections: edgeConnections(s),
+      disasters: s.disasters,
+      unitsAvailable: unitsAvailable(s),
+      randomDisasters: s.settings.disasters,
+      rewards: s.rewards,
+      built: Array.from(s.buildings.values()).filter((b) => rewardSpec(b)).map((b) => b.kind),
     };
   }
 }
